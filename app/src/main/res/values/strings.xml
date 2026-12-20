@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">LocalSkydive</string>
+    <string name="accessibility_service_name">LocalSkydive phone controls</string>
+    <string name="accessibility_service_description">Lets LocalSkydive inspect the current screen and perform actions you request. Screen content is processed on this device.</string>
+</resources>
