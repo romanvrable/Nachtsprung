@@ -1,5 +1,7 @@
 <resources>
     <string name="app_name">LocalSkydive</string>
     <string name="accessibility_service_name">LocalSkydive phone controls</string>
-    <string name="accessibility_service_description">Lets LocalSkydive inspect the current screen and perform actions you request. Screen content is processed on this device.</string>
+    <string name="accessibility_service_description">Enables the LocalSkydive preview overlay. Screen understanding and automated actions are not available in this preview.</string>
+    <string name="accessibility_overlay_status">LocalSkydive · ready</string>
+    <string name="accessibility_overlay_description">LocalSkydive accessibility preview status</string>
 </resources>

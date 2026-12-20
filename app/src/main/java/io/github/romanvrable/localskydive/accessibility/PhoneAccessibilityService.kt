@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.TextView
+import io.github.romanvrable.localskydive.R
 
 class PhoneAccessibilityService : AccessibilityService() {
     private var statusPill: TextView? = null
@@ -32,12 +33,12 @@ class PhoneAccessibilityService : AccessibilityService() {
     private fun showStatusPill() {
         val windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         val pill = TextView(this).apply {
-            text = "LocalSkydive · ready"
+            text = getString(R.string.accessibility_overlay_status)
             textSize = 13f
             setTextColor(0xFFFFFFFF.toInt())
             setBackgroundColor(0xDD202124.toInt())
             setPadding(32, 16, 32, 16)
-            contentDescription = "LocalSkydive accessibility preview status"
+            contentDescription = getString(R.string.accessibility_overlay_description)
         }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,

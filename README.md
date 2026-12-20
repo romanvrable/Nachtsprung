@@ -4,23 +4,26 @@ An Android on-device voice and screen assistant prototype inspired by the shared
 
 ## Current status
 
-This repository currently contains the Android app shell, staged privacy/permission setup, an Accessibility status overlay, and an initial payment-action safety policy with unit tests. It does **not** yet include voice capture/transcription, model downloads, Sico-GUI inference, Android UI automation, or a compiled Hexagon/OpenCL runtime. The app deliberately does not claim that those features work yet.
+The app now supports explicit, resumable downloads of Fluid Speech Pro ONNX and tap-to-record, on-device transcription (up to 20 seconds per utterance). It also includes the staged privacy/permission setup, an Accessibility status overlay, and an initial payment-action safety policy with unit tests.
+
+The app still does **not** include Sico-GUI inference, screen understanding, automated phone actions, continuous listening, or a compiled Hexagon/OpenCL runtime. The Accessibility overlay is only a readiness indicator; it does not inspect or control other apps.
 
 ## Planned local model stack
 
 - Vision and GUI actions: `microsoft/Sico-GUI-4B`, with a compatible GGUF conversion and projector selected after validating the exact model/runtime pairing on the target device.
-- Speech recognition: Fluid Speech Pro ONNX, using the `sherpa-onnx` Android runtime. The model is published under CC BY 4.0; downstream builds must retain its attribution and license notices.
+- Speech recognition: Fluid Speech Pro ONNX, using the `sherpa-onnx` Android runtime. The model is downloaded only after the user taps Download, from a pinned Hugging Face revision, with per-file size and SHA-256 verification. Its CC BY 4.0 license and attribution notice are downloaded alongside it.
 - Android inference: `llama.cpp` multimodal support with Snapdragon Hexagon, Adreno OpenCL, and CPU fallback, gated on a successful Galaxy Z Fold 8 compatibility test.
 
-Model files are not included in this repository or APK. Future downloads must be explicit, resumable, integrity-checked, and initiated by the user.
+Model weights are not included in the repository or APK. The speech runtime AAR is fetched at build time from the pinned sherpa-onnx 2.0.4 GitHub release and checksum-verified.
 
 ## Safety and privacy
 
-- This preview does not continuously record audio or inspect screen content.
+- Audio capture is explicit and foreground-only: the user starts and stops each recording, with a 20-second limit. Audio remains in memory and is passed directly to the local recognizer; it is not saved or uploaded.
+- The only app network operation is the user-triggered download of pinned speech-model files over HTTPS. Inference is offline.
 - Accessibility is opt-in in Android settings. Android displays the service and its capabilities before it is enabled.
 - No payment, purchase, or money-transfer action should be automated. An action executor must fail closed when safety checks cannot determine the action target.
 - External sends and posts should require an explicit cancellation window before submission.
-- The `INTERNET` permission is not present in the preview. It will be added only with a model downloader restricted to documented model sources.
+- Cleartext HTTP is disabled. The model downloader accepts only HTTPS redirects to Hugging Face domains and rejects files that do not match the pinned size and SHA-256.
 
 ## Build
 
@@ -34,7 +37,7 @@ The public CI workflow builds a debug APK for development/testing. It is not a p
 
 ## Model and upstream notices
 
-The app source is licensed under MIT (see `LICENSE`). Third-party model weights are separate from this source license:
+The app source is licensed under MIT (see `LICENSE`). The sherpa-onnx runtime is distributed under its upstream license. Third-party model weights are separate from these source licenses:
 
 - Sico-GUI-4B is MIT-licensed and is fine-tuned from Qwen3.5-4B; check the base model's terms before redistribution.
 - Fluid Speech Pro is CC BY 4.0 and requires attribution. Its model license and notice must accompany any distributed model files.
