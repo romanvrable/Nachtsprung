@@ -1,4 +1,4 @@
-name: Android preview
+name: Nachtsprung Android preview
 
 on:
   push:
@@ -21,33 +21,13 @@ jobs:
           java-version: "17"
       - uses: android-actions/setup-android@v3
         with:
-          packages: "platform-tools platforms;android-36 build-tools;36.0.0"
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0 ndk;29.0.13113456 cmake;3.31.6"
       - uses: gradle/actions/setup-gradle@v4
-      - name: Run unit tests
-        run: ./gradlew testDebugUnitTest
+      - name: Run unit tests and lint
+        run: ./gradlew testDebugUnitTest lint
       - name: Build preview APK
         run: ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: localskydive-debug-apk
+          name: nachtsprung-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
-
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: test-and-build
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: localskydive-debug-apk
-          path: release
-      - name: Publish preview release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" \
-            release/app-debug.apk \
-            --title "LocalSkydive $GITHUB_REF_NAME (debug preview)" \
-            --notes "Development/testing APK only. This build uses Android's debug signing key and is not a production or Obtainium update channel."

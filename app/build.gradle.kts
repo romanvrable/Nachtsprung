@@ -50,7 +50,7 @@ val downloadSherpaAar by tasks.registering {
                 .openConnection() as HttpURLConnection
             connection.connectTimeout = 30_000
             connection.readTimeout = 120_000
-            connection.setRequestProperty("User-Agent", "LocalSkydive-build")
+            connection.setRequestProperty("User-Agent", "Nachtsprung-build")
             try {
                 check(connection.responseCode == HttpURLConnection.HTTP_OK) {
                     "sherpa-onnx download failed: HTTP ${connection.responseCode}"
@@ -84,6 +84,7 @@ val downloadSherpaAar by tasks.registering {
 android {
     namespace = "io.github.romanvrable.localskydive"
     compileSdk = 36
+    ndkVersion = "29.0.13113456"
 
     defaultConfig {
         applicationId = "io.github.romanvrable.localskydive"
@@ -94,6 +95,14 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += "arm64-v8a"
+        }
+        externalNativeBuild {
+            cmake {
+                arguments += listOf(
+                    "-DANDROID_STL=c++_shared",
+                    "-DCMAKE_BUILD_TYPE=Release",
+                )
+            }
         }
     }
 
@@ -120,6 +129,13 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.31.6"
+        }
     }
 }
 

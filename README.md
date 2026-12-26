@@ -1,45 +1,65 @@
-# LocalSkydive
+# Nachtsprung
 
 An Android on-device voice and screen assistant prototype inspired by the shared demo. The goal is to keep screen understanding, speech recognition, and action selection on the phone.
 
 ## Current status
 
-The app now supports explicit, resumable downloads of Fluid Speech Pro ONNX and tap-to-record, on-device transcription (up to 20 seconds per utterance). It also includes the staged privacy/permission setup, an Accessibility status overlay, and an initial payment-action safety policy with unit tests.
+The app supports explicit, resumable downloads of Fluid Speech Pro ONNX and tap-to-record, on-device transcription (up to 20 seconds per utterance). The Accessibility overlay can capture the current screen on demand; the screenshot and a bounded visible-label tree stay in memory, are shown in the app, and can be cleared.
 
-The app still does **not** include Sico-GUI inference, screen understanding, automated phone actions, continuous listening, or a compiled Hexagon/OpenCL runtime. The Accessibility overlay is only a readiness indicator; it does not inspect or control other apps.
+The app can run an explicitly requested Sico-GUI inference on a captured screen. Ask and Guide modes request an answer or manual instructions; Review requests one proposed action. All results are display-only: nothing is executed. Inference currently uses llama.cpp's CPU backend; Galaxy Z Fold 8 performance and compatibility have not yet been verified. Automated phone actions and continuous listening are not implemented.
+
+The permissions card lets the user request Android's default assistant role. The system voice-interaction service and `ACTION_ASSIST` open the app without automatically turning on the microphone or capturing the screen. A Nachtsprung Quick Settings tile provides the same entry point. Samsung side-button/gesture behavior depends on system settings and requires device testing; the assistant role does not replace Accessibility permission.
+
+The assistant metadata declares both the session and recognition services required by Android's voice-interaction parser. The local recognition bridge responds only to an explicit recognition request, uses the installed Fluid Speech model, records at most 20 seconds, and keeps samples in memory. It reports an error if microphone permission or the model is missing; assistant invocation itself never starts listening.
+
+The interface adapts to the current window: one card column below 600 dp, two above it, with safe system-bar insets. The question and selected mode survive activity recreation in an in-memory ViewModel, not disk. Analysis stops when the app leaves the foreground, including during a Fold/display transition; capture again if the target window changes.
+
+Stop analysis requests native cancellation during model/projector loading and at CPU evaluation/generation checkpoints. It is not a hard real-time interruption; an in-flight image operation can finish before the next checkpoint. The model is released before another analysis starts, and speech and vision inference are mutually exclusive to avoid competing for memory and CPU. Preparation, model load/wait, and inference/release durations are displayed after each successful analysis; they are local timings, not benchmark claims.
+
+## Native implementation decision
+
+Keep Android UI, permissions, lifecycle, and task orchestration in Kotlin/Compose. Keep llama.cpp/mtmd inference in the existing optimized C++ JNI layer. A Rust wrapper would still call those libraries and add another FFI/build boundary without removing the model's dominant computation. This build therefore does not add Rust or claim a speedup from changing languages.
+
+The efficiency changes are bounded accessibility-tree traversal, hardware-bitmap cleanup, rejection of stale/overlapping captures, request-scoped native cancellation, serialized model lifetimes, and reuse of the generation token buffer. Model residency, GPU offload, batch size, and CPU thread-count changes should follow measured memory/thermal/latency results on the device. Rust remains an option for an independently measured shared processing bottleneck, not the UI or a rewrite of inference.
 
 ## Planned local model stack
 
-- Vision and GUI actions: `microsoft/Sico-GUI-4B`, with a compatible GGUF conversion and projector selected after validating the exact model/runtime pairing on the target device.
+- Vision and GUI action proposals: an experimental third-party Q4_K_M conversion of `microsoft/Sico-GUI-4B` from `ggufvault/Sico-GUI-4B-GGUF` at revision `3ba4332b335146c452d2997c4fd27ac116ef375a`, with its Q8_0 projector. The app pins both files by size and SHA-256 and downloads them only after the user taps Download. Inference uses llama.cpp `mtmd` at commit `26d4e0308aaf6f47f3e44d93fd4086f0692ee86a`; its response is displayed as a proposal and is not executed. The Android build currently targets CPU only.
 - Speech recognition: Fluid Speech Pro ONNX, using the `sherpa-onnx` Android runtime. The model is downloaded only after the user taps Download, from a pinned Hugging Face revision, with per-file size and SHA-256 verification. Its CC BY 4.0 license and attribution notice are downloaded alongside it.
-- Android inference: `llama.cpp` multimodal support with Snapdragon Hexagon, Adreno OpenCL, and CPU fallback, gated on a successful Galaxy Z Fold 8 compatibility test.
+- Android inference: `llama.cpp` multimodal CPU backend. Hexagon and OpenCL acceleration are not included yet.
 
-Model weights are not included in the repository or APK. The speech runtime AAR is fetched at build time from the pinned sherpa-onnx 2.0.4 GitHub release and checksum-verified.
+Model weights are not included in the repository or APK. The speech runtime AAR is fetched at build time from the pinned sherpa-onnx 2.0.4 GitHub release and checksum-verified. The llama.cpp source is fetched at build time from its pinned commit.
 
 ## Safety and privacy
 
 - Audio capture is explicit and foreground-only: the user starts and stops each recording, with a 20-second limit. Audio remains in memory and is passed directly to the local recognizer; it is not saved or uploaded.
-- The only app network operation is the user-triggered download of pinned speech-model files over HTTPS. Inference is offline.
+- Screen capture is explicit and initiated by tapping the Accessibility overlay. The screenshot and visible-label tree are bounded, remain in memory, and can be cleared; they are not saved or uploaded.
+- The app downloads pinned speech and vision model files only after the user requests it over HTTPS. Inference is offline.
+- Screenshots, accessibility labels, tasks, and inference results stay in memory and are not uploaded or saved. The local inference runtime is loaded for one analysis and released afterward.
+- Model-generated action proposals are displayed only; this preview contains no action executor.
+- The capture overlay is hidden while requesting the screenshot. Captures are rejected if the foreground window/package/bounds change during capture. Clearing a capture invalidates callbacks still in flight.
 - Accessibility is opt-in in Android settings. Android displays the service and its capabilities before it is enabled.
 - No payment, purchase, or money-transfer action should be automated. An action executor must fail closed when safety checks cannot determine the action target.
 - External sends and posts should require an explicit cancellation window before submission.
-- Cleartext HTTP is disabled. The model downloader accepts only HTTPS redirects to Hugging Face domains and rejects files that do not match the pinned size and SHA-256.
+- Cleartext HTTP is disabled. Model downloads accept only HTTPS redirects to Hugging Face domains and reject files that do not match the pinned size and SHA-256.
 
 ## Build
 
-Use JDK 17 and Android SDK Platform 36:
+Use JDK 17, Android SDK Platform 36, NDK `29.0.13113456`, and CMake `3.31.6`:
 
 ```sh
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
-The public CI workflow builds a debug APK for development/testing. It is not a production update channel: the app has no release signing key configured, so generated APKs are not guaranteed to update one another. Do not install the Accessibility service on a device with sensitive accounts until the safety and action-execution paths have been independently tested.
+The public CI workflow builds a debug APK for development/testing and does not publish releases automatically. Release APKs must be signed separately with a persistent, privately stored release key after `./gradlew testDebugUnitTest lintRelease assembleRelease`. Back up the signing key and its password securely: losing either prevents signing compatible updates. A release signed with a different key cannot update an existing installation without uninstalling it first. Do not install the Accessibility service on a device with sensitive accounts until the safety and action-execution paths have been independently tested.
+
+The Android application ID remains `io.github.romanvrable.localskydive` for compatibility with existing installs and saved data despite the project rename.
 
 ## Model and upstream notices
 
-The app source is licensed under MIT (see `LICENSE`). The sherpa-onnx runtime is distributed under its upstream license. Third-party model weights are separate from these source licenses:
+The app source and llama.cpp are licensed under MIT (see `LICENSE` and `app/src/main/assets/third_party_licenses/llama.cpp.txt`). Bundled sherpa-onnx and ONNX Runtime license texts are in `app/src/main/assets/third_party_licenses/`. Third-party model weights are separate from these source licenses:
 
-- Sico-GUI-4B is MIT-licensed and is fine-tuned from Qwen3.5-4B; check the base model's terms before redistribution.
+- The upstream Microsoft Sico-GUI-4B model is MIT-licensed and fine-tuned from Qwen3.5-4B (Apache 2.0). The selected GGUF is a third-party conversion; its provenance and license claims have not been independently verified, so review the upstream terms before redistribution.
 - Fluid Speech Pro is CC BY 4.0 and requires attribution. Its model license and notice must accompany any distributed model files.
 
 The app does not bundle these weights.
