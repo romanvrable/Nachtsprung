@@ -44,6 +44,14 @@ internal fun Context.isLockedOrOff(): Boolean =
     getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
         !getSystemService(PowerManager::class.java).isInteractive
 
+/** Windows other than our own overlay, topmost first. */
+private fun AccessibilityService.appWindows(): List<AccessibilityWindowInfo> =
+    windows.filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
+
+/** Apps with a window on screen. */
+internal fun AccessibilityService.visiblePackages(): Set<String> =
+    appWindows().mapNotNullTo(mutableSetOf()) { it.root?.packageName?.toString() }
+
 /** Operates the phone for one task through the Accessibility service. */
 internal class AccessibilityAgentDevice(
     private val service: PhoneAccessibilityService,
@@ -71,7 +79,7 @@ internal class AccessibilityAgentDevice(
             delay(500)
             packageName = activePackage()
         }
-        val visible = appWindows().mapNotNullTo(mutableSetOf()) { it.root?.packageName?.toString() }
+        val visible = service.visiblePackages()
         // Accessibility screenshots must be at least 333 ms apart.
         delay(lastScreenshot + 400 - SystemClock.uptimeMillis())
         lastScreenshot = SystemClock.uptimeMillis()
@@ -220,12 +228,8 @@ internal class AccessibilityAgentDevice(
         null
     }
 
-    /** Windows other than our own overlay, topmost first. */
-    private fun appWindows(): List<AccessibilityWindowInfo> =
-        service.windows.filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
-
     private fun windowAt(x: Int, y: Int): AccessibilityWindowInfo? =
-        appWindows().firstOrNull { window -> Rect().also(window::getBoundsInScreen).contains(x, y) }
+        service.appWindows().firstOrNull { window -> Rect().also(window::getBoundsInScreen).contains(x, y) }
 
     private fun bounds(node: AccessibilityNodeInfo): Rect = Rect().also(node::getBoundsInScreen)
 

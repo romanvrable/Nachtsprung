@@ -48,11 +48,14 @@ class SicoVisionEngineTest {
             thinking = true,
             maxTokens = 1536,
         )
+        val marks = mutableListOf<Boolean>()
         val replies = SicoVisionEngine.withModel(
             SicoVisionEngine.nextRequestId(),
             models.resolve(SicoVisionModel.modelFileName).absolutePath,
             models.resolve(SicoVisionModel.projectorFileName).absolutePath,
             File("build/sico-host/bin").absolutePath,
+            // The host has no OpenCL, so this runs on the CPU while the GPU mark is still kept.
+            EngineOptions(useGpu = true, onGpuUse = marks::add),
         ) { session ->
             List(2) {
                 val started = System.nanoTime()
@@ -61,6 +64,8 @@ class SicoVisionEngineTest {
                 }
             }
         }
+        // Load, each request and unload are marked, and nothing in between.
+        assertEquals(List(4) { listOf(true, false) }.flatten(), marks)
         // The second request restores the saved system turn and must behave like a fresh one.
         assertEquals(replies[0], replies[1])
         val action = SicoProtocol.parseReply(replies[0]).action

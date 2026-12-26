@@ -24,17 +24,6 @@ internal object Acceleration {
         return crashed
     }
 
-    /** Runs [block], noting on disk that it uses the GPU if [usingGpu], in case native code crashes. */
-    inline fun <T> guard(context: Context, usingGpu: Boolean, block: () -> T): T {
-        if (!usingGpu) return block()
-        markUsing(context, true)
-        return try {
-            block()
-        } finally {
-            markUsing(context, false)
-        }
-    }
-
     // Written synchronously: it must be on disk before native code can take the process down.
     fun markUsing(context: Context, using: Boolean) {
         preferences(context).edit().putBoolean(USING_GPU, using).commit()

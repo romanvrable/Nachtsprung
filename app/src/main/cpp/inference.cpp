@@ -39,7 +39,9 @@ bool should_abort(void *) {
 bool vision_checkpoint(ggml_tensor *, bool ask, void *) {
     static std::atomic<uint32_t> nodes{0};
     if (ask) {
-        return nodes++ % 64 == 0;
+        // Returning false only ends the current part (one per backend), so once stopped, check
+        // after every node and the later parts give up after their first one.
+        return cancelled.load() || nodes++ % 64 == 0;
     }
     return !cancelled.load();
 }

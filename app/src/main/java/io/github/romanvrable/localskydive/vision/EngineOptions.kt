@@ -13,6 +13,8 @@ internal data class EngineOptions(
     val useGpu: Boolean = false,
     /** Path prefix where the model's state after its instructions is kept; empty keeps none. */
     val stateCache: String = "",
+    /** Told true while native code uses the GPU, false after, so a crash there gets noticed. */
+    val onGpuUse: (Boolean) -> Unit = {},
 ) {
     companion object {
         /** Measured with the 4B model: as accurate on small targets as 1024, and about 30% faster. */

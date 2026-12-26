@@ -166,30 +166,27 @@ class PhoneAccessibilityService : AccessibilityService() {
         val loading = getString(R.string.run_loading)
         overlay.showRunning(loading)
         AgentRunStore.status(loading)
-        val options = EngineOptions(useGpu = Acceleration.useGpu(this), stateCache = stateCache(this))
-        // Loading on the GPU compiles kernels in the driver, which can crash the whole app.
-        if (options.useGpu) Acceleration.markUsing(this, true)
+        val options = EngineOptions(
+            useGpu = Acceleration.useGpu(this),
+            stateCache = stateCache(this),
+            onGpuUse = { Acceleration.markUsing(this, it) },
+        )
         val loadStarted = SystemClock.elapsedRealtime()
-        try {
-            return SicoVisionEngine.withModel(
-                id,
-                models.modelPath(SicoVisionModel.modelFileName),
-                models.modelPath(SicoVisionModel.projectorFileName),
-                applicationInfo.nativeLibraryDir,
-                options,
-                onModelLoaded = { if (options.useGpu) Acceleration.markUsing(this, false) },
-            ) { session ->
-                val features = Regex("""(\w+) = 1""").findAll(SicoVisionEngine.systemInfo())
-                    .map { it.groupValues[1] }.distinct().joinToString(" ")
-                AgentRunStore.step(
-                    "    Model ready in ${seconds(SystemClock.elapsedRealtime() - loadStarted)} on " +
-                        "${session.device}, ${options.threads} threads ($features)",
-                )
-                if (opened != null) device.settle(before, 6_000)
-                operate(id, task, overlay, device, session, systemPrompt, options.useGpu, opened)
-            }
-        } finally {
-            if (options.useGpu) Acceleration.markUsing(this, false)
+        return SicoVisionEngine.withModel(
+            id,
+            models.modelPath(SicoVisionModel.modelFileName),
+            models.modelPath(SicoVisionModel.projectorFileName),
+            applicationInfo.nativeLibraryDir,
+            options,
+        ) { session ->
+            val features = Regex("""(\w+) = 1""").findAll(SicoVisionEngine.systemInfo())
+                .map { it.groupValues[1] }.distinct().joinToString(" ")
+            AgentRunStore.step(
+                "    Model ready in ${seconds(SystemClock.elapsedRealtime() - loadStarted)} on " +
+                    "${session.device}, ${options.threads} threads ($features)",
+            )
+            if (opened != null) device.settle(before, 6_000)
+            operate(id, task, overlay, device, session, systemPrompt, opened)
         }
     }
 
@@ -200,7 +197,6 @@ class PhoneAccessibilityService : AccessibilityService() {
         device: AccessibilityAgentDevice,
         session: SicoSession,
         systemPrompt: String,
-        useGpu: Boolean,
         opened: String?,
     ): AgentOutcome {
         return AgentRunner(
@@ -213,9 +209,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                     maxTokens = MAX_REPLY_TOKENS,
                 )
                 val progress = StepProgress(id, overlay)
-                val reply = Acceleration.guard(this, useGpu) {
-                    session.generate(screenshot, request, progress)
-                }
+                val reply = session.generate(screenshot, request, progress)
                 AgentRunStore.step(progress.timings)
                 reply
             },
@@ -270,20 +264,16 @@ class PhoneAccessibilityService : AccessibilityService() {
         return when (command) {
             is InstantCommand.Torch ->
                 getString(if (command.on) R.string.torch_on else R.string.torch_off).takeIf { setTorch(command.on) }
+            // The clock app shows itself: sending the request is not proof it was set.
             is InstantCommand.Timer -> getString(R.string.timer_set, durationText(command.seconds)).takeIf {
-                open(
-                    Intent(AlarmClock.ACTION_SET_TIMER)
-                        .putExtra(AlarmClock.EXTRA_LENGTH, command.seconds)
-                        .putExtra(AlarmClock.EXTRA_SKIP_UI, true),
-                )
+                open(Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, command.seconds))
             }
             is InstantCommand.Alarm ->
                 getString(R.string.alarm_set, "%02d:%02d".format(command.hour, command.minute)).takeIf {
                     open(
                         Intent(AlarmClock.ACTION_SET_ALARM)
                             .putExtra(AlarmClock.EXTRA_HOUR, command.hour)
-                            .putExtra(AlarmClock.EXTRA_MINUTES, command.minute)
-                            .putExtra(AlarmClock.EXTRA_SKIP_UI, true),
+                            .putExtra(AlarmClock.EXTRA_MINUTES, command.minute),
                     )
                 }
             is InstantCommand.SettingsPage ->
@@ -292,6 +282,10 @@ class PhoneAccessibilityService : AccessibilityService() {
             InstantCommand.Notifications -> global(GLOBAL_ACTION_NOTIFICATIONS, R.string.opened_notifications)
             InstantCommand.Screenshot -> {
                 delay(800) // Let Nachtsprung's own screen leave first.
+                // The picture lands in the gallery, so the apps the agent may not see stay off limits.
+                check(visiblePackages().none(AgentSafetyPolicy::isSensitiveApp)) {
+                    getString(R.string.screenshot_sensitive)
+                }
                 global(GLOBAL_ACTION_TAKE_SCREENSHOT, R.string.took_screenshot)
             }
         }
@@ -387,10 +381,12 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     private fun stopRun() {
         val job = run?.takeIf { it.isActive } ?: return
+        val id = activeRun
         SicoVisionEngine.cancel(requestId)
+        // This can run the job's own cleanup, and its report, right here.
         job.cancel()
         // The native code may need a moment to stop; the user does not wait for it.
-        report(activeRun, AgentOutcome.Stopped("You stopped the task"))
+        report(id, AgentOutcome.Stopped("You stopped the task"))
     }
 
     private fun captureCurrentScreen(callback: (Result<ScreenObservation>) -> Unit) {

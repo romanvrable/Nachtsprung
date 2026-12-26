@@ -72,20 +72,22 @@ internal class ScreenQuestion(private val activity: ComponentActivity) {
                     .take(4000)
                 val image = withContext(Dispatchers.Default) { encode(observation.screenshot) }
                 val gpu = Acceleration.useGpu(activity)
-                val reply = Acceleration.guard(activity, gpu) {
-                    SicoVisionEngine.analyze(
-                        requestId = id,
-                        modelPath = models.modelPath(SicoVisionModel.modelFileName),
-                        projectorPath = models.modelPath(SicoVisionModel.projectorFileName),
-                        backendDirectory = activity.applicationInfo.nativeLibraryDir,
-                        image = image,
-                        task = prompt,
-                        accessibilityLabels = labels,
-                        options = EngineOptions(useGpu = gpu, stateCache = stateCache(activity)),
-                    ) {
-                        withContext(Dispatchers.Main) {
-                            status = activity.getString(R.string.ask_thinking)
-                        }
+                val reply = SicoVisionEngine.analyze(
+                    requestId = id,
+                    modelPath = models.modelPath(SicoVisionModel.modelFileName),
+                    projectorPath = models.modelPath(SicoVisionModel.projectorFileName),
+                    backendDirectory = activity.applicationInfo.nativeLibraryDir,
+                    image = image,
+                    task = prompt,
+                    accessibilityLabels = labels,
+                    options = EngineOptions(
+                        useGpu = gpu,
+                        stateCache = stateCache(activity),
+                        onGpuUse = { Acceleration.markUsing(activity, it) },
+                    ),
+                ) {
+                    withContext(Dispatchers.Main) {
+                        status = activity.getString(R.string.ask_thinking)
                     }
                 }
                 result = SicoProtocol.readableReply(reply)

@@ -46,6 +46,17 @@ internal object SicoVisionEngine {
         block: suspend (SicoSession) -> T,
     ): T {
         var loadedOn = ""
+        // The coordinator runs one session at a time, so no other request can clear this mark.
+        // Loading compiles GPU kernels in the driver, which can crash the whole app.
+        fun <R> marked(call: () -> R): R {
+            if (!options.useGpu) return call()
+            options.onGpuUse(true)
+            return try {
+                call()
+            } finally {
+                options.onGpuUse(false)
+            }
+        }
         return sessions.run(
             begin = {
                 if (!libraryLoaded) {
@@ -55,10 +66,12 @@ internal object SicoVisionEngine {
                 nativeBegin(requestId)
             },
             load = {
-                loadedOn = nativeLoad(
-                    modelPath, projectorPath, backendDirectory,
-                    options.threads, options.imageTokens, options.useGpu, options.stateCache,
-                )
+                loadedOn = marked {
+                    nativeLoad(
+                        modelPath, projectorPath, backendDirectory,
+                        options.threads, options.imageTokens, options.useGpu, options.stateCache,
+                    )
+                }
             },
             infer = {
                 block(
@@ -66,19 +79,21 @@ internal object SicoVisionEngine {
                         override val device = loadedOn
 
                         override fun generate(image: ByteArray, request: SicoRequest, progress: SicoProgress?) =
-                            nativeGenerate(
-                                image,
-                                request.systemPrompt,
-                                request.textBeforeImage,
-                                request.textAfterImage,
-                                request.thinking,
-                                request.maxTokens,
-                                progress,
-                            )
+                            marked {
+                                nativeGenerate(
+                                    image,
+                                    request.systemPrompt,
+                                    request.textBeforeImage,
+                                    request.textAfterImage,
+                                    request.thinking,
+                                    request.maxTokens,
+                                    progress,
+                                )
+                            }
                     },
                 )
             },
-            release = ::nativeUnload,
+            release = { marked { nativeUnload() } },
             onModelLoaded = onModelLoaded,
         )
     }

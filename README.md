@@ -39,7 +39,7 @@ The app guides you through setup; every step can be skipped and **Run setup agai
 2. Tap **Start**. Nachtsprung works on the screen behind it. A small pill shows the step, elapsed time, what it is doing (the model's reasoning as it arrives), the last action and **Stop**. A pointer glides to where it is about to act and ripples where it taps. When it needs approval it says **Waiting for you** and offers **Allow**, **Skip** and **Stop**, with a ring where it would tap.
 3. **Recent tasks** shows results and steps, with **Try again** and per-step timings. History is kept in memory only and is gone when Android closes the app.
 
-Some requests need no model and happen at once: the flashlight, timers, alarms, opening an app or a Settings page, going home, showing notifications and taking a screenshot. Only a whole request counts, so "open Clock and start the stopwatch" still goes to the model.
+Some requests need no model and happen at once: the flashlight, timers, alarms, opening an app or a Settings page, going home, showing notifications and taking a screenshot. Timers and alarms go to your clock app, which shows them so you can check. Only a whole request counts, so "open Clock and start the stopwatch" still goes to the model.
 
 Each step takes a screenshot, asks the model for exactly one action (tap, long press, double tap, drag, scroll, type, Enter, Back, Home, wait, answer or done), checks it and performs it. The prompt, output format and 0–1000 coordinates follow the official [Sico-GUI harness](https://github.com/microsoft/Sico/tree/main/evolution/model-evolver/sico-gui) the model was trained with.
 
