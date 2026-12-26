@@ -4,6 +4,13 @@ project(localskydive-inference LANGUAGES C CXX)
 
 include(FetchContent)
 
+# Native assertion messages include __FILE__ even in stripped release libraries.
+add_compile_options(
+    "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=src"
+    "-ffile-prefix-map=${CMAKE_CURRENT_BINARY_DIR}=build"
+    "-ffile-prefix-map=${CMAKE_ANDROID_NDK}=ndk"
+)
+
 set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
 set(GGML_BACKEND_DL ON CACHE BOOL "" FORCE)
 set(GGML_CPU_ALL_VARIANTS ON CACHE BOOL "" FORCE)
