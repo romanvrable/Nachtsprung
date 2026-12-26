@@ -87,6 +87,14 @@ Test both editions and build a debug APK:
 
 CI builds both debug APKs for development, checks their merged permissions and does not publish releases automatically. Debug-signed APKs are not a production update channel. Run `./gradlew lintPickerRelease lintOverlayRelease assemblePickerRelease assembleOverlayRelease` and sign the release APKs separately with a persistent, privately stored release key. Back up the signing key and its password securely: losing either prevents signing compatible updates. A release signed with a different key cannot update an existing installation without uninstalling it first. Do not enable the Accessibility service on a device with sensitive accounts until independently tested.
 
+To exercise the real Sico template, projector and JNI bridge on Linux, put both pinned GGUF files in `SICO_MODEL_DIR` with their original filenames. The test asks about a synthetic image without accessibility labels. It skips when `SICO_MODEL_DIR` is unset and never downloads weights.
+
+```sh
+cmake -S app/src/main/cpp -B app/build/sico-host -DCMAKE_BUILD_TYPE=Release
+cmake --build app/build/sico-host --target localskydive_inference -j 2
+SICO_MODEL_DIR=/path/to/models ./gradlew testPickerDebugUnitTest --tests '*SicoVisionEngineTest' --rerun
+```
+
 The Android application ID remains `io.github.romanvrable.localskydive` for compatibility with existing installs and saved data despite the project rename.
 
 ## Licenses and third-party notices

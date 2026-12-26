@@ -172,16 +172,22 @@ jstring to_java(JNIEnv * env, const std::string & value) {
     return env->NewString(utf16.data(), static_cast<jsize>(utf16.size()));
 }
 
-std::string format_chat(const common_chat_msg & message,
-                        const std::vector<common_chat_msg> & history,
-                        bool add_assistant_prefix) {
-    return common_chat_format_single(
-        chat_templates.get(),
-        history,
-        message,
-        add_assistant_prefix,
-        true
-    );
+std::string format_prompt(const std::string & question, const std::string & labels) {
+    // Sico rejects a system-only history, even as an intermediate render.
+    common_chat_templates_inputs inputs;
+    inputs.add_generation_prompt = true;
+    inputs.enable_thinking = false;
+    auto & system = inputs.messages.emplace_back();
+    system.role = "system";
+    system.content = system_prompt;
+    auto & user = inputs.messages.emplace_back();
+    user.role = "user";
+    user.content = std::string(mtmd_default_marker()) + "\nTask: " + question;
+    if (!labels.empty()) {
+        user.content += "\nVisible accessibility labels (may be incomplete):\n";
+        user.content += labels;
+    }
+    return common_chat_templates_apply(chat_templates.get(), inputs).prompt.str();
 }
 
 } // namespace
@@ -226,6 +232,8 @@ Java_io_github_romanvrable_localskydive_vision_SicoVisionEngine_nativeLoad(
     try {
         check_cancelled();
         if (!backend_initialized) {
+            // mtmd's default logger prints the full task and screen labels to stderr.
+            mtmd_helper_log_set([](ggml_log_level, const char *, void *) {}, nullptr);
             const std::string backend_path = from_java(env, backend_directory);
             ggml_backend_load_all_from_path(backend_path.c_str());
             llama_backend_init();
@@ -333,24 +341,10 @@ Java_io_github_romanvrable_localskydive_vision_SicoVisionEngine_nativeAnalyze(
         }
         check_cancelled();
 
-        const std::string question = from_java(env, task);
-        const std::string labels = from_java(env, accessibility_labels);
-        common_chat_msg system_message;
-        system_message.role = "system";
-        system_message.content = system_prompt;
-        std::vector<common_chat_msg> history;
-        std::string formatted_prompt = format_chat(system_message, history, false);
-        history.push_back(system_message);
-
-        common_chat_msg user_message;
-        user_message.role = "user";
-        user_message.content = std::string(mtmd_default_marker()) +
-            "\nTask: " + question;
-        if (!labels.empty()) {
-            user_message.content += "\nVisible accessibility labels (may be incomplete):\n";
-            user_message.content += labels;
-        }
-        formatted_prompt += format_chat(user_message, history, true);
+        const std::string formatted_prompt = format_prompt(
+            from_java(env, task),
+            from_java(env, accessibility_labels)
+        );
 
         llama_memory_clear(llama_get_memory(context), true);
         mtmd_input_chunks * raw_chunks = mtmd_input_chunks_init();

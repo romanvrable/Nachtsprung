@@ -90,8 +90,8 @@ android {
         applicationId = "io.github.romanvrable.localskydive"
         minSdk = 31
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.0-preview.2"
+        versionCode = 3
+        versionName = "0.1.0-preview.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += "arm64-v8a"
@@ -136,6 +136,7 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
+    sourceSets.getByName("test").jniLibs.srcDir(layout.buildDirectory.dir("sico-host"))
 
     packaging {
         jniLibs.useLegacyPackaging = true
