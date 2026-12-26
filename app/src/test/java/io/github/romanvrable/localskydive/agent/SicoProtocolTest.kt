@@ -68,4 +68,18 @@ class SicoProtocolTest {
             assertThrows(cutOff, IllegalArgumentException::class.java) { SicoProtocol.parseReply(cutOff) }
         }
     }
+
+    @Test
+    fun screenAnswersReadAsPlainText() {
+        fun read(reply: String) = SicoProtocol.readableReply(reply)
+
+        assertEquals("Two apps.", read("<answer>Two apps.</answer>"))
+        assertEquals("Two apps.", read("```json\n{\"action_type\":\"answer\",\"text\":\"Two apps.\"}\n```"))
+        assertEquals(
+            "Suggested step: Tap near the bottom left",
+            read("""{"action_type":"click","coordinate":[100,900]}"""),
+        )
+        assertEquals("Press } before {", read("Press } before {"))
+        assertEquals("The label says {name}.", read("The label says {name}."))
+    }
 }

@@ -16,10 +16,41 @@ internal object SicoProtocol {
 
     private val summaryPattern = Regex("<summary>(.*?)</summary>", RegexOption.DOT_MATCHES_ALL)
     private val toolCallPattern = Regex("<tool_call>(.*?)</tool_call>", RegexOption.DOT_MATCHES_ALL)
+    private val answerTags = Regex("</?(answer|tool_call)>")
 
     fun userPrompt(task: String, history: List<String>): String {
         val numbered = history.mapIndexed { index, summary -> "${index + 1}. $summary" }
         return "Task:\n$task\n\nHistory:\n${numbered.joinToString("\n")}".trim()
+    }
+
+    /** Plain text for the reply to a screen question: the answer, or the step it proposes. */
+    fun readableReply(reply: String): String {
+        val text = reply.substringAfterLast("</think>").replace(answerTags, "").trim()
+        val start = text.indexOf('{')
+        val end = text.lastIndexOf('}')
+        if (start < 0 || end < start) return text
+        val action = try {
+            action(JSONObject(text.substring(start, end + 1)))
+        } catch (error: JSONException) {
+            return text
+        } catch (error: IllegalArgumentException) {
+            return text
+        }
+        return when (action) {
+            is AgentAction.Answer -> action.text
+            is AgentAction.Click -> "Suggested step: ${action.describe()} ${near(action.point)}"
+            is AgentAction.DoubleTap -> "Suggested step: ${action.describe()} ${near(action.point)}"
+            is AgentAction.LongPress -> "Suggested step: ${action.describe()} ${near(action.point)}"
+            is AgentAction.Drag ->
+                "Suggested step: Drag from ${near(action.from)} to ${near(action.to)}"
+            else -> "Suggested step: ${action.describe()}"
+        }
+    }
+
+    private fun near(point: ScreenPoint): String {
+        val row = listOf("top", "middle", "bottom")[(point.y * 3 / 1001)]
+        val column = listOf("left", "centre", "right")[(point.x * 3 / 1001)]
+        return if (row == "middle" && column == "centre") "near the centre" else "near the $row $column"
     }
 
     /** Reads the step summary and action, or throws [IllegalArgumentException]. */

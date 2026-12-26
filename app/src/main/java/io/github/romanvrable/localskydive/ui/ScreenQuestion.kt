@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import io.github.romanvrable.localskydive.R
 import io.github.romanvrable.localskydive.agent.ScreenObservation
+import io.github.romanvrable.localskydive.agent.SicoProtocol
 import io.github.romanvrable.localskydive.vision.ScreenAnalysisMode
 import io.github.romanvrable.localskydive.vision.SicoVisionEngine
 import io.github.romanvrable.localskydive.vision.SicoVisionModel
@@ -67,7 +68,7 @@ internal class ScreenQuestion(private val activity: ComponentActivity) {
                     .joinToString(" | ")
                     .take(4000)
                 val image = withContext(Dispatchers.Default) { encode(observation.screenshot) }
-                result = SicoVisionEngine.analyze(
+                val reply = SicoVisionEngine.analyze(
                     requestId = id,
                     modelPath = models.modelPath(SicoVisionModel.modelFileName),
                     projectorPath = models.modelPath(SicoVisionModel.projectorFileName),
@@ -80,6 +81,7 @@ internal class ScreenQuestion(private val activity: ComponentActivity) {
                         status = activity.getString(R.string.ask_thinking)
                     }
                 }
+                result = SicoProtocol.readableReply(reply)
                 status = activity.getString(R.string.ask_done)
             } catch (cancelled: CancellationException) {
                 status = activity.getString(R.string.ask_cancelled)

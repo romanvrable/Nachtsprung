@@ -251,10 +251,13 @@ private fun ScreenQuestionCard(
                 enabled = modelReady && !capturing && !voice.busy && preferences.task.isNotBlank(),
             ) { Text(stringResource(R.string.ask_button)) }
         }
+        // The answer comes first, so it is in view without scrolling.
         if (question.target === observation) {
-            if (question.status.isNotBlank()) Text(question.status)
-            if (question.error.isNotBlank()) Text(question.error, color = MaterialTheme.colorScheme.error)
             if (question.result.isNotBlank()) SelectionContainer { Text(question.result) }
+            if (question.error.isNotBlank()) Text(question.error, color = MaterialTheme.colorScheme.error)
+            if (question.status.isNotBlank()) {
+                Text(question.status, style = MaterialTheme.typography.bodySmall)
+            }
         }
         TextButton(onClick = ScreenObservationRepository::clear, enabled = !question.running) {
             Text(stringResource(R.string.screen_capture_clear))

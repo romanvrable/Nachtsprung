@@ -13,7 +13,6 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.SystemClock
 import android.view.Display
-import android.view.View
 import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
@@ -233,7 +232,6 @@ class PhoneAccessibilityService : AccessibilityService() {
         val displayId = window?.displayId ?: Display.DEFAULT_DISPLAY
         val initialBounds = Rect().also(root::getBoundsInScreen)
         val elements = collectElements(root)
-        capturePill?.visibility = View.INVISIBLE
 
         try {
             takeScreenshot(
@@ -369,13 +367,17 @@ class PhoneAccessibilityService : AccessibilityService() {
             setOnClickListener {
                 val requestId = ScreenObservationRepository.beginCapture()
                 if (requestId != null) {
-                    captureCurrentScreen {
-                        removeCapturePill()
-                        ScreenObservationRepository.completeCapture(requestId, it)
-                        startActivity(
-                            Intent(this@PhoneAccessibilityService, MainActivity::class.java)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                        )
+                    removeCapturePill()
+                    scope.launch {
+                        // Give the screen a few frames so the pill is not in the picture.
+                        delay(150)
+                        captureCurrentScreen {
+                            ScreenObservationRepository.completeCapture(requestId, it)
+                            startActivity(
+                                Intent(this@PhoneAccessibilityService, MainActivity::class.java)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                            )
+                        }
                     }
                 }
             }
