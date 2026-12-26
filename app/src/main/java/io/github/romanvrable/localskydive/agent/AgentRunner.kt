@@ -16,9 +16,9 @@ internal class ScreenCapture(
 ) {
     private val rows get() = thumbnail.size / THUMBNAIL_WIDTH
 
-    /** Whether nothing visibly changed, ignoring the status bar clock. */
-    fun looksLike(other: ScreenCapture): Boolean =
-        sameShape(other) && changedCells(other, 0 until THUMBNAIL_WIDTH, rows / 20 until rows) <= 2
+    /** Whether nothing visibly changed, ignoring the top [skippedTop] percent (status bar). */
+    fun looksLike(other: ScreenCapture, skippedTop: Int = 5): Boolean = sameShape(other) &&
+        changedCells(other, 0 until THUMBNAIL_WIDTH, rows * skippedTop / 100 until rows) <= 2
 
     /** Whether [action], decided on [before], would still hit the same thing on this screen. */
     fun stillShows(action: AgentAction, before: ScreenCapture): Boolean {
@@ -84,8 +84,8 @@ internal interface AgentDevice {
     /** Performs a non-terminal action. Returns null on success, otherwise why it failed. */
     suspend fun perform(action: AgentAction, screen: ScreenCapture): String?
 
-    /** Waits until the screen has stopped changing after an action. */
-    suspend fun settle()
+    /** Waits for the screen to react to a step taken on [before] and to stop changing. */
+    suspend fun settle(before: ScreenCapture, patienceMillis: Long)
 
     /** Asks the user, showing where [action] would act. */
     suspend fun confirm(question: String, action: AgentAction, screen: ScreenCapture): Approval
@@ -120,6 +120,7 @@ internal class AgentRunner(
         var typed: Pair<String, String?>? = null
         var beforeLastAction: ScreenCapture? = null
         var unchanged = 0
+        val declined = mutableListOf<AgentAction>()
         for (step in 1..maxSteps) {
             coroutineContext.ensureActive()
             if (device.isLocked()) return AgentOutcome.Stopped("The phone was locked")
@@ -166,6 +167,11 @@ internal class AgentRunner(
             if (repeats >= repeatLimit(action)) {
                 return AgentOutcome.Stopped("Sico kept repeating the same step")
             }
+            if (declined.any { action.isSameStepAs(it) }) {
+                // Asking again for what was just refused only nags.
+                history += "$summary (the user already declined this step; do something else)"
+                continue
+            }
 
             val target = device.target(action, screen)
             var stale = target.packageName != screen.packageName
@@ -183,6 +189,7 @@ internal class AgentRunner(
                             Approval.STOP ->
                                 return AgentOutcome.Stopped("You declined: ${decision.question}")
                             Approval.SKIP -> {
+                                declined += action
                                 onStep("$step. Skipped: $summary")
                                 history += "$summary (the user declined this step; do something else)"
                                 continue
@@ -217,7 +224,7 @@ internal class AgentRunner(
                     beforeLastAction = screen
                 }
             }
-            device.settle()
+            device.settle(screen, if (action == AgentAction.Wait) 10_000 else 4_000)
         }
         return AgentOutcome.Stopped("Reached the $maxSteps-step limit")
     }

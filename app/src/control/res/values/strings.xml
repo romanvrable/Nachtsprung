@@ -4,6 +4,6 @@
     <string name="accessibility_overlay_status">Capture this screen</string>
     <string name="accessibility_overlay_description">Capture this screen and return to Nachtsprung</string>
     <string name="screen_capture_unavailable">Phone control is not connected. Check Accessibility settings and try again.</string>
-    <string name="screen_capture_button">Capture another screen</string>
+    <string name="screen_capture_button">Capture a screen</string>
     <string name="screen_input_help">Tap the button below, open the screen you mean, then tap “Capture this screen”. The picture stays in memory on this phone.</string>
 </resources>

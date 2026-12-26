@@ -32,7 +32,7 @@ class AgentRunnerTest {
             performed += action
             return null
         }
-        override suspend fun settle() = Unit
+        override suspend fun settle(before: ScreenCapture, patienceMillis: Long) = Unit
         override suspend fun confirm(question: String, action: AgentAction, screen: ScreenCapture): Approval {
             questions += question
             return approval
@@ -95,6 +95,17 @@ class AgentRunnerTest {
         assertEquals(AgentOutcome.Completed("Done."), outcome)
         assertTrue(device.performed.isEmpty())
         assertTrue(prompts[1], prompts[1].contains("Delete it. (the user declined this step"))
+    }
+
+    @Test
+    fun doesNotAskTwiceForADeclinedStep() {
+        val device = FakeDevice(
+            targetOf = { ActionTarget(APP, labels = listOf("Delete")) },
+            approval = Approval.SKIP,
+        )
+        run(device, listOf(reply("Delete it.", tap), reply("Delete it.", tap), reply("Done.", done)))
+        assertEquals(1, device.questions.size)
+        assertTrue(device.performed.isEmpty())
     }
 
     @Test

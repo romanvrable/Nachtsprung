@@ -19,6 +19,13 @@ class AgentSafetyPolicyTest {
     }
 
     @Test
+    fun leavesHumanChecksToThePerson() {
+        for (label in listOf("I'm not a robot", "Ich bin kein Roboter", "Verify you are human", "reCAPTCHA")) {
+            assertTrue(label, decide(click, on(label)) is SafetyDecision.Block)
+        }
+    }
+
+    @Test
     fun matchesWholeWordsOnly() {
         for (label in listOf("Display", "Bestellungen", "Sender name", "Calendar", "PayPal settings", "Books")) {
             assertEquals(label, SafetyDecision.Allow, decide(click, on(label)))

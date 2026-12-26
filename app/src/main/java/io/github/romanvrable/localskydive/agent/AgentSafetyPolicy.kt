@@ -94,6 +94,9 @@ internal object AgentSafetyPolicy {
         "vpn", "certificate", "zertifikat", "security", "sicherheit", "permissions", "berechtigungen",
     )
 
+    /** "I'm not a robot" is for the person; an agent solving it would defeat its purpose. */
+    private val humanCheck = words("captcha", "recaptcha", "robot", "roboter", "human", "mensch")
+
     private val price = Regex(
         """\s*(?:[€$£]\s?\d+(?:[.,]\d{2})?|\d+(?:[.,]\d{2})?\s?(?:€|eur|usd))\s*""",
         RegexOption.IGNORE_CASE,
@@ -153,6 +156,9 @@ internal object AgentSafetyPolicy {
 
     private fun evaluateTouch(target: ActionTarget): SafetyDecision {
         val labels = target.labels.map(String::trim).filter(String::isNotEmpty)
+        labels.firstOrNull(humanCheck::containsMatchIn)?.let {
+            return SafetyDecision.Block("Please solve the “are you human” check yourself")
+        }
         labels.firstOrNull(payment::containsMatchIn)?.let {
             return SafetyDecision.Block("Purchases and payments are left to you (“${it.take(40)}”)")
         }

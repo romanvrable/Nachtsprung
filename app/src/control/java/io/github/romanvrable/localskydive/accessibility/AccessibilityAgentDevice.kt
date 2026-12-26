@@ -44,26 +44,33 @@ internal class AccessibilityAgentDevice(
 ) : AgentDevice {
     private var lastScreenshot = 0L
 
+    private companion object {
+        const val SKIPPED_TOP = 15
+    }
+
     override fun isLocked(): Boolean =
         service.getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
             !service.getSystemService(PowerManager::class.java).isInteractive
 
     override suspend fun capture(): ScreenCapture = withContext(Dispatchers.Main) {
-        overlay.hidden {
-            var packageName = activePackage()
-            // The active window can be briefly unavailable during app transitions.
-            repeat(4) {
-                if (packageName != null) return@repeat
-                delay(500)
-                packageName = activePackage()
-            }
-            val visible = appWindows().mapNotNullTo(mutableSetOf()) { it.root?.packageName?.toString() }
-            // Accessibility screenshots must be at least 333 ms apart.
-            delay(lastScreenshot + 400 - SystemClock.uptimeMillis())
-            lastScreenshot = SystemClock.uptimeMillis()
-            val screenshot = screenshot()
-            withContext(Dispatchers.Default) { encode(screenshot, packageName, visible) }
+        overlay.hidden { captureShown() }
+    }
+
+    /** A screenshot of the screen as it is, including the run panel if it is showing. */
+    private suspend fun captureShown(): ScreenCapture {
+        var packageName = activePackage()
+        // The active window can be briefly unavailable during app transitions.
+        repeat(4) {
+            if (packageName != null) return@repeat
+            delay(500)
+            packageName = activePackage()
         }
+        val visible = appWindows().mapNotNullTo(mutableSetOf()) { it.root?.packageName?.toString() }
+        // Accessibility screenshots must be at least 333 ms apart.
+        delay(lastScreenshot + 400 - SystemClock.uptimeMillis())
+        lastScreenshot = SystemClock.uptimeMillis()
+        val screenshot = screenshot()
+        return withContext(Dispatchers.Default) { encode(screenshot, packageName, visible) }
     }
 
     override suspend fun target(action: AgentAction, screen: ScreenCapture): ActionTarget =
@@ -158,14 +165,27 @@ internal class AccessibilityAgentDevice(
             overlay.confirm(if (app != null) "$app: $question" else question, marks)
         }
 
-    /** Waits for the app's Accessibility events to go quiet rather than guessing a delay. */
-    override suspend fun settle() {
+    /**
+     * Compares pictures, because a slow app can take seconds to react without any event. The
+     * top of the screen holds the run panel and status bar, so it is left out; Stop stays usable.
+     */
+    override suspend fun settle(before: ScreenCapture, patienceMillis: Long) = withContext(Dispatchers.Main) {
         val started = SystemClock.uptimeMillis()
-        delay(800)
-        while (SystemClock.uptimeMillis() - service.lastScreenEvent < 700 &&
-            SystemClock.uptimeMillis() - started < 6_000
-        ) {
-            delay(100)
+        fun elapsed() = SystemClock.uptimeMillis() - started
+        delay(700)
+        var last = captureShown()
+        while (elapsed() < patienceMillis && last.looksLike(before, SKIPPED_TOP)) {
+            delay(500)
+            last = captureShown()
+        }
+        // Then until the transition has finished.
+        while (elapsed() < patienceMillis + 6_000) {
+            delay(500)
+            val next = captureShown()
+            val still = next.looksLike(last, SKIPPED_TOP) &&
+                SystemClock.uptimeMillis() - service.lastScreenEvent > 500
+            last = next
+            if (still) break
         }
     }
 

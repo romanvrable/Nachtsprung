@@ -141,6 +141,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         ) { session ->
             val device = AccessibilityAgentDevice(this, overlay)
             // Starting a named app directly saves several slow model steps.
+            val before = device.capture()
             val opened = withContext(Dispatchers.Main) { openRequestedApp(task) }
             val recordStep: suspend (String) -> Unit = { line ->
                 AgentRunStore.step(line)
@@ -148,7 +149,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             }
             if (opened != null) {
                 recordStep("Opened $opened")
-                device.settle()
+                device.settle(before, 6_000)
             }
             AgentRunner(
                 device = device,

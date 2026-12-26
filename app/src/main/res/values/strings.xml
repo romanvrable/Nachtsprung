@@ -102,6 +102,7 @@
     <string name="agent_stop">Stop</string>
     <string name="agent_close">Close</string>
     <string name="agent_working">Working…</string>
+    <string name="agent_stopping">Stopping…</string>
 
     <!-- Screen questions -->
     <string name="ask_title">Ask about a screen</string>

@@ -128,7 +128,7 @@ internal class AgentOverlay(
         // Keep the panel away from what it asks about.
         place(if (marks.any { it.second < screenHeight * 0.4f }) Gravity.BOTTOM else Gravity.TOP)
         showMarkers(marks)
-        return try {
+        val approval = try {
             suspendCancellableCoroutine { continuation ->
                 val shownAt = SystemClock.uptimeMillis()
                 fun answer(value: Approval) {
@@ -146,9 +146,11 @@ internal class AgentOverlay(
         } finally {
             removeMarkers()
             place(Gravity.TOP)
-            // Restores a working Stop button for the rest of the step.
-            showRunning(service.getString(R.string.agent_working))
         }
+        // Restores a working Stop button for the rest of the step.
+        val status = if (approval == Approval.STOP) R.string.agent_stopping else R.string.agent_working
+        showRunning(service.getString(status))
+        return approval
     }
 
     /** Briefly shows where a gesture is about to go. */
