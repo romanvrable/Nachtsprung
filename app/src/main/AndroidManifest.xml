@@ -16,6 +16,10 @@
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"
         android:theme="@style/Theme.Nachtsprung">
+        <!-- Vendor GPU driver for the optional ggml OpenCL backend. -->
+        <uses-native-library
+            android:name="libOpenCL.so"
+            android:required="false" />
         <!-- Folding or unfolding keeps the activity, and with it recording and analysis. -->
         <activity
             android:name=".MainActivity"

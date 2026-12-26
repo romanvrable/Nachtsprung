@@ -140,6 +140,8 @@ android {
 
     packaging {
         jniLibs.useLegacyPackaging = true
+        // Built only to link ggml-opencl; the phone's vendor library is used at runtime.
+        jniLibs.excludes += "**/libOpenCL.so"
     }
 
     externalNativeBuild {

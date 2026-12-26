@@ -17,6 +17,39 @@ if(ANDROID)
 endif()
 
 set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
+
+# Optional Adreno backend: ggml_backend_load_all_from_path() skips it, leaving the
+# CPU backend, when the phone has no usable vendor libOpenCL.so.
+if(ANDROID AND ANDROID_ABI STREQUAL "arm64-v8a")
+    # SOURCE_SUBDIR names no directory, so only the headers are fetched.
+    FetchContent_Declare(
+        opencl_headers
+        GIT_REPOSITORY https://github.com/KhronosGroup/OpenCL-Headers.git
+        GIT_TAG 6fe718c31a45fe25151362a72ef041c3a1047cbd # v2026.05.29
+        SOURCE_SUBDIR headers-only
+    )
+    FetchContent_MakeAvailable(opencl_headers)
+
+    # The ICD loader is only a link stub. Gradle keeps it out of the APK.
+    set(OPENCL_ICD_LOADER_HEADERS_DIR "${opencl_headers_SOURCE_DIR}" CACHE PATH "" FORCE)
+    set(ENABLE_OPENCL_LAYERS OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        opencl_icd_loader
+        GIT_REPOSITORY https://github.com/KhronosGroup/OpenCL-ICD-Loader.git
+        GIT_TAG b7bd2803acc779c03d96588e9ca9e9568a18698a # v2026.05.29
+        EXCLUDE_FROM_ALL
+    )
+    FetchContent_MakeAvailable(opencl_icd_loader)
+
+    set(OpenCL_INCLUDE_DIR "${opencl_headers_SOURCE_DIR}" CACHE PATH "" FORCE)
+    set(OpenCL_LIBRARY OpenCL CACHE STRING "" FORCE)
+    set(GGML_OPENCL ON CACHE BOOL "" FORCE)
+    set(GGML_OPENCL_EMBED_KERNELS ON CACHE BOOL "" FORCE)
+    set(GGML_OPENCL_USE_ADRENO_KERNELS ON CACHE BOOL "" FORCE)
+    # Upstream otherwise downloads a proprietary Qualcomm library at configure time.
+    set(GGML_OPENCL_USE_ADRENO_BIN_KERNELS OFF CACHE BOOL "" FORCE)
+endif()
+
 set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_APP OFF CACHE BOOL "" FORCE)

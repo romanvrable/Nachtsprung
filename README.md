@@ -80,9 +80,9 @@ Phone control keeps the model loaded for a whole run and saves the model state a
 
 ## Planned on-device stack
 
-- Vision and GUI actions: an experimental third-party Q4_K_M conversion of `microsoft/Sico-GUI-4B` from `ggufvault/Sico-GUI-4B-GGUF` at revision `3ba4332b335146c452d2997c4fd27ac116ef375a`, with its Q8_0 projector. The app pins both files by size and SHA-256 and downloads them only after the user taps Download. Inference uses llama.cpp `mtmd` at commit `26d4e0308aaf6f47f3e44d93fd4086f0692ee86a`. The Android build currently targets CPU only.
+- Vision and GUI actions: an experimental third-party Q4_K_M conversion of `microsoft/Sico-GUI-4B` from `ggufvault/Sico-GUI-4B-GGUF` at revision `3ba4332b335146c452d2997c4fd27ac116ef375a`, with its Q8_0 projector. The app pins both files by size and SHA-256 and downloads them only after the user taps Download. Inference uses llama.cpp `mtmd` at commit `26d4e0308aaf6f47f3e44d93fd4086f0692ee86a`. The arm64 Android build also includes llama.cpp's OpenCL (Adreno) backend.
 - Speech recognition: Fluid Speech Pro ONNX, using the `sherpa-onnx` Android runtime. The model is downloaded only after the user taps Download, from a pinned Hugging Face revision, with per-file size and SHA-256 verification. Its CC BY 4.0 license and attribution notice are downloaded alongside it.
-- Android inference: `llama.cpp` multimodal CPU backend. Hexagon and OpenCL acceleration are not included yet.
+- Android inference: `llama.cpp` multimodal CPU backend, plus an optional OpenCL backend (`libggml-opencl.so`) that loads only if the phone provides `libOpenCL.so`. Its OpenCL headers and link-time ICD loader are fetched from pinned Khronos commits; the loader is not packaged. GPU performance has not been measured. Hexagon acceleration is not included.
 
 Model weights are not included in the repository or APK. The speech runtime AAR is fetched at build time from the pinned sherpa-onnx 2.0.4 GitHub release and checksum-verified. The llama.cpp source is fetched at build time from its pinned commit.
 
