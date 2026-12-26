@@ -8,7 +8,14 @@ import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
 import io.github.romanvrable.localskydive.MainActivity
 
-class LocalAssistantService : VoiceInteractionService()
+class LocalAssistantService : VoiceInteractionService() {
+    override fun onReady() {
+        super.onReady()
+        setDisabledShowContext(
+            VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT,
+        )
+    }
+}
 
 class LocalAssistantSessionService : VoiceInteractionSessionService() {
     override fun onNewSession(args: Bundle?): VoiceInteractionSession =
