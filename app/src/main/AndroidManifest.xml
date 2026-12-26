@@ -35,7 +35,7 @@
             android:excludeFromRecents="true"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboard|keyboardHidden"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:theme="@style/Theme.Composer"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
