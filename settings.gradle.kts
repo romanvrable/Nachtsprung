@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "LocalSkydive"
+rootProject.name = "Nachtsprung"
 include(":app")
