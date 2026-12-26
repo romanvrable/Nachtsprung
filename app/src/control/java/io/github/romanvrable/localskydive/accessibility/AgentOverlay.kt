@@ -81,7 +81,7 @@ internal class AgentOverlay(
     }
     private val panel = LinearLayout(service).apply {
         background = GradientDrawable().apply {
-            setColor(0xEE202124.toInt())
+            setColor(0xFF202124.toInt())
             cornerRadius = dp(20).toFloat()
             // Keeps the panel visible over dark apps.
             setStroke(dp(1), 0x40FFFFFF)

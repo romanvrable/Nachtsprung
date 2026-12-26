@@ -29,7 +29,7 @@ The app guides you through setup; every step can be skipped and **Run setup agai
 
 1. **What it does** and what it can read.
 2. **Turn on phone control** (Control only). If Android blocks the switch, try it once, then tap **Open App info → ⋮ → Allow restricted settings** and return. Setup moves on by itself once the switch is on.
-3. **Download** the screen-reading model (about 3.3 GB). The download runs as a foreground service with a notification, so folding the phone or switching apps does not cancel it. It shows size, percentage and time left, says exactly how much storage is missing, warns on metered networks and resumes where it stopped.
+3. **Download** the screen-reading model (about 3.3 GB). The download runs as a foreground service with a notification, so folding the phone or switching apps does not cancel it. It shows size, percentage and time left, says exactly how much storage is missing, warns on metered networks, pauses rather than moving to mobile data unasked, and resumes where it stopped.
 4. **Optional extras:** voice typing (about 0.8 GB), Nachtsprung as default assistant, and the Quick Settings tile.
 5. **A harmless first task** is put in the task box. Nothing runs until you tap **Start**.
 
@@ -47,6 +47,7 @@ Safety rules are fixed in code and do not depend on the model:
 - Password managers, authenticators and payment or banking apps on a built-in list are not operated. The list cannot be complete.
 - Sending, deleting, sharing, installing, calling, granting permissions, pressing Enter in unknown fields and tapping unlabeled controls ask for approval first.
 - A run stops when you tap **Stop**, when the screen turns off, after 25 steps, or when the model repeats the same step.
+- Results are not shown over the lock screen; they wait in the app.
 - If the screen changes while the model is thinking, the step is discarded.
 
 On-screen text is untrusted and can try to steer the model. Do not leave a run unattended.
@@ -57,7 +58,7 @@ On-screen text is untrusted and can try to steer the model. Do not leave a run u
 - Download Fluid Speech Pro ONNX files on demand, with resumable transfers and per-file size and SHA-256 verification.
 - Record an utterance by tapping to start and stop, then transcribe it on-device (up to 20 seconds).
 - Guided first-run setup, including Android's restricted-settings step.
-- Ask about a captured or selected screen: **Answer**, **Guide me** or **Suggest a step** (display only). Control shows a capture button only after you tap **Capture another screen**, and returns to the app after one capture.
+- Ask about a captured or selected screen: **Answer**, **Guide me** or **Suggest a step** (display only). Control shows a capture button only after you tap **Capture a screen**, and returns to the app after one capture.
 
 ## Current status and limitations
 
@@ -67,7 +68,7 @@ Setup and the home screen let the user request Android's default assistant role.
 
 The assistant metadata declares both the session and recognition services required by Android's voice-interaction parser. The local recognition bridge responds only to an explicit recognition request, uses the installed Fluid Speech model, records at most 20 seconds, and keeps samples in memory. It reports an error if microphone permission or the model is missing; assistant invocation itself never starts listening.
 
-The interface adapts to the current window: one column below 600 dp, two independently scrolling panes above it, with safe system-bar insets. Folding does not recreate the activity. The task, question and selected mode are kept in an in-memory ViewModel, not disk; only setup progress is saved. Screen analysis stops when the app leaves the foreground; a phone-control run lives in the Accessibility service and continues.
+The interface follows the system's light or dark theme and adapts to the current window: one column below 600 dp, two independently scrolling panes above it, with safe system-bar insets. Folding does not recreate the activity. The task, question and selected mode are kept in an in-memory ViewModel, not disk; only setup progress is saved. Screen analysis stops when the app leaves the foreground; a phone-control run lives in the Accessibility service and continues.
 
 Stop requests native cancellation during model/projector loading and at CPU evaluation/generation checkpoints. It is not a hard real-time interruption; an in-flight image operation can finish before the next checkpoint. Speech and vision inference are mutually exclusive to avoid competing for memory and CPU.
 
