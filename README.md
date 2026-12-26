@@ -1,8 +1,20 @@
 # Nachtsprung
 
-An Android on-device voice and screen assistant prototype inspired by the shared demo. The goal is to keep screen understanding, speech recognition, and action selection on the phone.
+**An experimental, privacy-first Android assistant designed to run on-device.**
 
-## Current status
+Nachtsprung is a prototype exploring local speech recognition and on-device screen understanding. Its goal is to keep perception and decision-making on the phone rather than relying on a cloud assistant.
+
+> **Preview status:** Speech transcription and screen understanding are available. Automated actions are not implemented. This project is not ready for production use.
+
+## What works today
+
+- Download Fluid Speech Pro ONNX files on demand, with resumable transfers and per-file size and SHA-256 verification.
+- Record an utterance by tapping to start and stop, then transcribe it on-device (up to 20 seconds).
+- Complete a staged setup flow for privacy and permissions.
+- Capture a screen on demand through the opt-in Accessibility overlay.
+- Apply and unit-test an initial safety policy for payment-related actions.
+
+## Current status and limitations
 
 The app supports explicit, resumable downloads of Fluid Speech Pro ONNX and tap-to-record, on-device transcription (up to 20 seconds per utterance). The Accessibility overlay can capture the current screen on demand; the screenshot and a bounded visible-label tree stay in memory, are shown in the app, and can be cleared.
 
@@ -22,7 +34,9 @@ Keep Android UI, permissions, lifecycle, and task orchestration in Kotlin/Compos
 
 The efficiency changes are bounded accessibility-tree traversal, hardware-bitmap cleanup, rejection of stale/overlapping captures, request-scoped native cancellation, serialized model lifetimes, and reuse of the generation token buffer. Model residency, GPU offload, batch size, and CPU thread-count changes should follow measured memory/thermal/latency results on the device. Rust remains an option for an independently measured shared processing bottleneck, not the UI or a rewrite of inference.
 
-## Planned local model stack
+The payment-action policy is an initial safeguard, not an enabled payment feature.
+
+## Planned on-device stack
 
 - Vision and GUI action proposals: an experimental third-party Q4_K_M conversion of `microsoft/Sico-GUI-4B` from `ggufvault/Sico-GUI-4B-GGUF` at revision `3ba4332b335146c452d2997c4fd27ac116ef375a`, with its Q8_0 projector. The app pins both files by size and SHA-256 and downloads them only after the user taps Download. Inference uses llama.cpp `mtmd` at commit `26d4e0308aaf6f47f3e44d93fd4086f0692ee86a`; its response is displayed as a proposal and is not executed. The Android build currently targets CPU only.
 - Speech recognition: Fluid Speech Pro ONNX, using the `sherpa-onnx` Android runtime. The model is downloaded only after the user taps Download, from a pinned Hugging Face revision, with per-file size and SHA-256 verification. Its CC BY 4.0 license and attribution notice are downloaded alongside it.
@@ -30,7 +44,7 @@ The efficiency changes are bounded accessibility-tree traversal, hardware-bitmap
 
 Model weights are not included in the repository or APK. The speech runtime AAR is fetched at build time from the pinned sherpa-onnx 2.0.4 GitHub release and checksum-verified. The llama.cpp source is fetched at build time from its pinned commit.
 
-## Safety and privacy
+## Privacy and safety
 
 - Audio capture is explicit and foreground-only: the user starts and stops each recording, with a 20-second limit. Audio remains in memory and is passed directly to the local recognizer; it is not saved or uploaded.
 - Screen capture is explicit and initiated by tapping the Accessibility overlay. The screenshot and visible-label tree are bounded, remain in memory, and can be cleared; they are not saved or uploaded.
@@ -43,23 +57,30 @@ Model weights are not included in the repository or APK. The speech runtime AAR 
 - External sends and posts should require an explicit cancellation window before submission.
 - Cleartext HTTP is disabled. Model downloads accept only HTTPS redirects to Hugging Face domains and reject files that do not match the pinned size and SHA-256.
 
-## Build
+## Build and test
 
-Use JDK 17, Android SDK Platform 36, NDK `29.0.13113456`, and CMake `3.31.6`:
+### Requirements
+
+- JDK 17
+- Android SDK Platform 36 and Build Tools 36.0.0
+- NDK `29.0.13113456` and CMake `3.31.6`
+- Android 12 (API 31) or later; the current build targets `arm64-v8a`
+
+Run the unit tests and assemble a debug APK:
 
 ```sh
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
-The public CI workflow builds a debug APK for development/testing and does not publish releases automatically. Release APKs must be signed separately with a persistent, privately stored release key after `./gradlew testDebugUnitTest lintRelease assembleRelease`. Back up the signing key and its password securely: losing either prevents signing compatible updates. A release signed with a different key cannot update an existing installation without uninstalling it first. Do not install the Accessibility service on a device with sensitive accounts until the safety and action-execution paths have been independently tested.
+The public CI workflow builds a debug APK for development/testing and does not publish releases automatically. Debug-signed APKs are not a production update channel and are not guaranteed to update one another. Release APKs must be signed separately with a persistent, privately stored release key after `./gradlew testDebugUnitTest lintRelease assembleRelease`. Back up the signing key and its password securely: losing either prevents signing compatible updates. A release signed with a different key cannot update an existing installation without uninstalling it first. Do not install the Accessibility service on a device with sensitive accounts until the safety and action-execution paths have been independently tested.
 
 The Android application ID remains `io.github.romanvrable.localskydive` for compatibility with existing installs and saved data despite the project rename.
 
-## Model and upstream notices
+## Licenses and third-party notices
 
 The app source and llama.cpp are licensed under MIT (see `LICENSE` and `app/src/main/assets/third_party_licenses/llama.cpp.txt`). Bundled sherpa-onnx and ONNX Runtime license texts are in `app/src/main/assets/third_party_licenses/`. Third-party model weights are separate from these source licenses:
 
 - The upstream Microsoft Sico-GUI-4B model is MIT-licensed and fine-tuned from Qwen3.5-4B (Apache 2.0). The selected GGUF is a third-party conversion; its provenance and license claims have not been independently verified, so review the upstream terms before redistribution.
 - Fluid Speech Pro is CC BY 4.0 and requires attribution. Its model license and notice must accompany any distributed model files.
 
-The app does not bundle these weights.
+The application does not bundle third-party model weights.
