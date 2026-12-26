@@ -39,7 +39,7 @@
     <string name="setup_again">Run setup again</string>
 
     <!-- Downloads -->
-    <string name="model_screen">Screen reading and control</string>
+    <string name="model_screen">Screen reading</string>
     <string name="model_voice">Voice typing</string>
     <string name="download_needed">One download is still missing</string>
     <string name="download_channel">Downloads</string>
