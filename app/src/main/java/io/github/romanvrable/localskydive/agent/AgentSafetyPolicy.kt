@@ -116,24 +116,37 @@ internal object AgentSafetyPolicy {
             return SafetyDecision.Block("Nachtsprung does not operate this app")
         }
         return when (action) {
-            is AgentAction.InputText -> when {
-                target.isPassword -> SafetyDecision.Block("Nachtsprung never types into password fields")
-                // A line break sends the message in many chat apps and runs commands in terminals.
-                action.text.any(Char::isISOControl) ->
-                    SafetyDecision.Confirm("Type several lines? In some apps that sends the text.")
-                target.touchedPackages.any(systemSurfaces::contains) ->
-                    SafetyDecision.Confirm("Type into a system dialog?")
-                else -> SafetyDecision.Allow
+            is AgentAction.InputText -> {
+                val multiline = action.text.any(Char::isISOControl)
+                val dialog = target.touchedPackages.any(systemSurfaces::contains)
+                when {
+                    target.isPassword ->
+                        SafetyDecision.Block("Nachtsprung never types into password fields")
+                    // A line break sends the message in many chat apps and runs commands in terminals.
+                    multiline || dialog -> SafetyDecision.Confirm(
+                        listOfNotNull(
+                            "Type several lines? In some apps that sends the text.".takeIf { multiline },
+                            "Type into a system dialog?".takeIf { dialog },
+                            "“${action.text}”",
+                        ).joinToString("\n"),
+                    )
+                    else -> SafetyDecision.Allow
+                }
             }
             AgentAction.KeyboardEnter -> when {
                 target.submit == SubmitKind.HARMLESS && !target.isPassword -> SafetyDecision.Allow
                 target.submit == SubmitKind.SEND -> SafetyDecision.Confirm("Press Enter to send?")
                 else -> SafetyDecision.Confirm("Press Enter? It may send or submit something.")
             }
-            is AgentAction.Click, is AgentAction.DoubleTap, is AgentAction.LongPress,
-            // A short drag is a tap, and a long one can slide to pay or swipe to delete.
-            is AgentAction.Drag,
-            -> evaluateTouch(target)
+            is AgentAction.Click, is AgentAction.DoubleTap, is AgentAction.LongPress ->
+                evaluateTouch(target)
+            // A drag can slide to pay or swipe to delete, whatever its ends are labelled.
+            is AgentAction.Drag -> when (val decision = evaluateTouch(target)) {
+                SafetyDecision.Allow -> SafetyDecision.Confirm(
+                    target.labels.firstOrNull()?.let { "Swipe “${it.take(60)}”?" } ?: "Swipe here?",
+                )
+                else -> decision
+            }
             else -> SafetyDecision.Allow
         }
     }

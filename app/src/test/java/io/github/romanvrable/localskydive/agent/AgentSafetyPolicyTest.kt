@@ -31,9 +31,10 @@ class AgentSafetyPolicyTest {
         for (target in listOf(on("Send"), on("Chat", "LÖSCHEN"), on("€2.99"), on("OK"), on(), unreadable)) {
             assertTrue(target.toString(), decide(click, target) is SafetyDecision.Confirm)
         }
-        // A drag can be a tap, a slide to pay or a swipe to delete.
+        // A drag can be a tap, a slide to pay or a swipe to delete, even on a labelled row.
         val drag = AgentAction.Drag(ScreenPoint(500, 500), ScreenPoint(500, 500))
         assertTrue(decide(drag, on()) is SafetyDecision.Confirm)
+        assertTrue(decide(drag, on("Alice, see you")) is SafetyDecision.Confirm)
     }
 
     @Test
@@ -60,7 +61,9 @@ class AgentSafetyPolicyTest {
         assertTrue(decide(click, banking) is SafetyDecision.Block)
         assertEquals(SafetyDecision.Allow, decide(AgentAction.NavigateHome, split))
         assertEquals(SafetyDecision.Allow, decide(typing, on()))
-        assertTrue(decide(AgentAction.InputText("yes\n"), on()) is SafetyDecision.Confirm)
+        // Line breaks can send; the user sees what would be typed.
+        val lines = decide(AgentAction.InputText("yes\n"), on())
+        assertTrue(lines.toString(), lines is SafetyDecision.Confirm && lines.question.contains("“yes\n”"))
     }
 
     @Test

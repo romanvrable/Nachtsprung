@@ -42,6 +42,7 @@ internal class AccessibilityAgentDevice(
     private val service: PhoneAccessibilityService,
     private val overlay: AgentOverlay,
 ) : AgentDevice {
+    private var lastScreenshot = 0L
 
     override fun isLocked(): Boolean =
         service.getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
@@ -57,6 +58,9 @@ internal class AccessibilityAgentDevice(
                 packageName = activePackage()
             }
             val visible = appWindows().mapNotNullTo(mutableSetOf()) { it.root?.packageName?.toString() }
+            // Accessibility screenshots must be at least 333 ms apart.
+            delay(lastScreenshot + 400 - SystemClock.uptimeMillis())
+            lastScreenshot = SystemClock.uptimeMillis()
             val screenshot = screenshot()
             withContext(Dispatchers.Default) { encode(screenshot, packageName, visible) }
         }
@@ -106,11 +110,13 @@ internal class AccessibilityAgentDevice(
             }
         }
 
+    override suspend fun show(action: AgentAction, screen: ScreenCapture) = withContext(Dispatchers.Main) {
+        touchPoints(action, screen).takeIf { it.isNotEmpty() }?.let { overlay.pointAt(it) } ?: Unit
+    }
+
     override suspend fun perform(action: AgentAction, screen: ScreenCapture): String? =
         withContext(Dispatchers.Main) {
             val failed = "Android did not perform the gesture"
-            // Show where the gesture will go before making it.
-            touchPoints(action, screen).takeIf { it.isNotEmpty() }?.let { overlay.pointAt(it) }
             when (action) {
                 is AgentAction.Click -> touchGesture { tap(pixel(action.point, screen)) }
                 is AgentAction.DoubleTap -> touchGesture {
@@ -211,7 +217,9 @@ internal class AccessibilityAgentDevice(
         val from = screen.width / 2f to screen.height / 2f
         val to = (from.first + dx * unit).coerceIn(0f, screen.width - 1f) to
             (from.second + dy * unit).coerceIn(0f, screen.height - 1f)
-        return gesture(stroke(from, to, 0, 400))
+        // Sideways swipes are slow, so they scroll without flinging a row or notification away.
+        val duration = if (dx == 0f) 400L else 800L
+        return gesture(stroke(from, to, 0, duration))
     }
 
     private fun stroke(
@@ -334,69 +342,89 @@ internal class AccessibilityAgentDevice(
         val root = window?.root ?: return ActionTarget(packageName, readable = false)
         val touched = setOfNotNull(root.packageName?.toString())
 
+        fun hits(node: AccessibilityNodeInfo) = node.isVisibleToUser && bounds(node).contains(x, y)
         fun area(node: AccessibilityNodeInfo): Long = bounds(node).let { it.width().toLong() * it.height() }
 
         var complete = true
-        var leaf: AccessibilityNodeInfo? = null
-        var leafArea = Long.MAX_VALUE
+        var smallest: AccessibilityNodeInfo? = null
+        var smallestArea = Long.MAX_VALUE
         var visited = 0
         fun find(node: AccessibilityNodeInfo, depth: Int) {
             if (++visited > 5_000 || depth > 80) {
                 complete = false
                 return
             }
-            if (!node.isVisibleToUser || !bounds(node).contains(x, y)) return
-            // Later siblings and children are drawn on top, so they win ties.
+            if (!hits(node)) return
             val size = area(node)
-            if (size <= leafArea) {
-                leaf = node
-                leafArea = size
+            if (size <= smallestArea) {
+                smallest = node
+                smallestArea = size
             }
             for (index in 0 until node.childCount) node.getChild(index)?.let { find(it, depth + 1) }
         }
         find(root, 0)
-        val found = leaf ?: return ActionTarget(packageName, touched, readable = false)
 
-        // A row or button's text describes what a tap on any part of it does. A larger container's
-        // text does not: it could belong to anything on screen.
-        var clickable: AccessibilityNodeInfo? = found
-        while (clickable != null && !clickable.isClickable) clickable = clickable.parent
+        // The deepest hit in the branch drawn last, which may cover a smaller element elsewhere.
+        var topmost: AccessibilityNodeInfo = root
+        for (depth in 0 until 80) {
+            topmost = (0 until topmost.childCount).mapNotNull(topmost::getChild)
+                .filter(::hits)
+                .sortedBy { it.drawingOrder }
+                .lastOrNull() ?: break
+        }
+        // Neither is reliable on its own, so judge both and let the stricter labels decide.
+        val candidates = listOfNotNull(smallest, topmost.takeIf(::hits)).distinct()
+        if (candidates.isEmpty()) return ActionTarget(packageName, touched, readable = false)
+
         val limit = screen.width.toLong() * screen.height / 4
-        val element = clickable?.takeIf { area(it) <= limit } ?: found
-        val readChildren = area(element) <= limit
-
         val labels = mutableListOf<String>()
         var password = false
-        var toggle = found.isCheckable || clickable?.isCheckable == true
+        var toggle = false
+        var element = ""
         var collected = 0
-        fun collect(node: AccessibilityNodeInfo, depth: Int) {
-            if (++collected > 200 || depth > 10 || labels.size >= 20) {
-                complete = false
-                return
+        for (candidate in candidates) {
+            var clickable: AccessibilityNodeInfo? = candidate
+            while (clickable != null && !clickable.isClickable) clickable = clickable.parent
+            // A row or button's text describes a tap on any part of it; a larger container's does not.
+            val chosen = clickable?.takeIf { area(it) <= limit } ?: candidate
+            val readChildren = area(chosen) <= limit
+            val found = mutableListOf<String>()
+            fun collect(node: AccessibilityNodeInfo, depth: Int) {
+                if (++collected > 400 || depth > 10 || found.size >= 20) {
+                    complete = false
+                    return
+                }
+                if (!node.isVisibleToUser) return
+                toggle = toggle || node.isCheckable
+                if (node.isPassword) {
+                    password = true
+                } else {
+                    val text = if (node.isEditable) node.hintText else node.text
+                    listOfNotNull(text, node.contentDescription)
+                        .map { it.toString().trim() }
+                        .filter(String::isNotEmpty)
+                        .forEach { found += it.take(160) }
+                }
+                if (!readChildren) return
+                for (index in 0 until node.childCount) node.getChild(index)?.let { collect(it, depth + 1) }
             }
-            if (!node.isVisibleToUser) return
-            toggle = toggle || node.isCheckable
-            if (node.isPassword) {
-                password = true
-            } else {
-                val text = if (node.isEditable) node.hintText else node.text
-                listOfNotNull(text, node.contentDescription)
-                    .map { it.toString().trim() }
-                    .filter(String::isNotEmpty)
-                    .forEach { labels += it.take(160) }
-            }
-            if (!readChildren) return
-            for (index in 0 until node.childCount) node.getChild(index)?.let { collect(it, depth + 1) }
+            collect(chosen, 0)
+            toggle = toggle || clickable?.isCheckable == true
+            // An empty, unclickable layer passes touches through and says nothing.
+            if (found.isEmpty() && clickable == null && candidates.size > 1) continue
+            // A large element's own text could be a page title, not what the tap hits.
+            if (!readChildren) complete = false
+            labels += found
+            element += "${window.id}:${bounds(chosen).toShortString()} "
         }
-        collect(element, 0)
         return ActionTarget(
             packageName,
             touchedPackages = touched,
             readable = complete,
-            labels = labels,
+            labels = labels.distinct(),
             isPassword = password,
             isToggle = toggle,
-            element = "${window.id}:${bounds(element).toShortString()}",
+            element = element,
         )
     }
 

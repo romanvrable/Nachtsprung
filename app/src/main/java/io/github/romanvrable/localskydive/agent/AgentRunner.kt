@@ -29,9 +29,11 @@ internal class ScreenCapture(
             is AgentAction.LongPress -> unchangedAround(action.point, before)
             is AgentAction.Drag ->
                 unchangedAround(action.from, before) && unchangedAround(action.to, before)
-            // Text goes to the focused field, so the whole conversation or form must match.
+            // Text goes to the focused field, so the whole conversation or form must match, and
+            // its title bar exactly: two chats can look alike below it.
             is AgentAction.InputText, AgentAction.KeyboardEnter ->
-                changedCells(before, 0 until THUMBNAIL_WIDTH, rows / 20 until rows) <= thumbnail.size / 50
+                changedCells(before, 0 until THUMBNAIL_WIDTH, rows / 20 until rows) <= thumbnail.size / 50 &&
+                    changedCells(before, 0 until THUMBNAIL_WIDTH, rows / 20 until rows / 7) <= 4
             else -> true
         }
     }
@@ -75,6 +77,9 @@ internal interface AgentDevice {
 
     /** The element [action] would touch, on the screen as it is now. */
     suspend fun target(action: AgentAction, screen: ScreenCapture): ActionTarget
+
+    /** Briefly marks where [action] is about to act. */
+    suspend fun show(action: AgentAction, screen: ScreenCapture)
 
     /** Performs a non-terminal action. Returns null on success, otherwise why it failed. */
     suspend fun perform(action: AgentAction, screen: ScreenCapture): String?
@@ -187,7 +192,9 @@ internal class AgentRunner(
                     SafetyDecision.Allow -> Unit
                 }
                 // Thinking and approval take long: act only if the screen still shows the same.
+                // The marker comes first, so this check is the last thing before the gesture.
                 if (action.dependsOnTarget()) {
+                    device.show(action, screen)
                     if (device.isLocked()) return AgentOutcome.Stopped("The phone was locked")
                     val now = device.capture()
                     stale = !now.stillShows(action, screen) || device.target(action, now) != target

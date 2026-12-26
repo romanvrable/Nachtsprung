@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.os.SystemClock
 import android.text.method.ScrollingMovementMethod
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -81,20 +82,24 @@ internal class AgentOverlay(
         showMarkers(marks)
         return try {
             suspendCancellableCoroutine { continuation ->
-                val shownAt = System.currentTimeMillis()
+                val shownAt = SystemClock.uptimeMillis()
                 fun answer(value: Approval) {
-                    // Ignore taps that were already on their way when the question appeared.
-                    if (System.currentTimeMillis() - shownAt < 800) return
                     if (continuation.isActive) continuation.resume(value)
                 }
-                allow.setOnClickListener { answer(Approval.ALLOW) }
-                skip.setOnClickListener { answer(Approval.SKIP) }
+                // Ignore approvals from taps already on their way when the question appeared.
+                fun approve(value: Approval) {
+                    if (SystemClock.uptimeMillis() - shownAt >= 800) answer(value)
+                }
+                allow.setOnClickListener { approve(Approval.ALLOW) }
+                skip.setOnClickListener { approve(Approval.SKIP) }
                 show(question, approval = true, closeText = R.string.agent_stop) { answer(Approval.STOP) }
                 panel.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             }
         } finally {
             removeMarkers()
             place(Gravity.TOP)
+            // Restores a working Stop button for the rest of the step.
+            showRunning(service.getString(R.string.agent_working))
         }
     }
 

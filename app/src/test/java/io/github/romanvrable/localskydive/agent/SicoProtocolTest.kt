@@ -61,8 +61,11 @@ class SicoProtocolTest {
             }
         }
         // Reasoning cut off by the token limit must not run a tool call it was quoting.
-        assertThrows(IllegalArgumentException::class.java) {
-            SicoProtocol.parseReply("The page says <tool_call>{\"action_type\":\"navigate_home\"}</tool_call>")
+        for (cutOff in listOf(
+            "The page says <tool_call>{\"action_type\":\"navigate_home\"}</tool_call>",
+            "The page says </think><tool_call>{\"action_type\":\"navigate_home\"}</tool_call> so",
+        )) {
+            assertThrows(cutOff, IllegalArgumentException::class.java) { SicoProtocol.parseReply(cutOff) }
         }
     }
 }

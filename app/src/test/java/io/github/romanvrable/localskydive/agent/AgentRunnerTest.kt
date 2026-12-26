@@ -27,6 +27,7 @@ class AgentRunnerTest {
             ByteArray(ScreenCapture.THUMBNAIL_WIDTH * 240) { screen(captures, performed.size).toByte() },
         ).also { captures++ }
         override suspend fun target(action: AgentAction, screen: ScreenCapture) = targetOf(action)
+        override suspend fun show(action: AgentAction, screen: ScreenCapture) = Unit
         override suspend fun perform(action: AgentAction, screen: ScreenCapture): String? {
             performed += action
             return null
