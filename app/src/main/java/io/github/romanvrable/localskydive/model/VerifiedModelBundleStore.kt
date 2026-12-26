@@ -11,9 +11,12 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal data class PinnedModelArtifact(
@@ -28,6 +31,18 @@ internal data class ModelDownloadProgress(
     val downloadedBytes: Long,
     val totalBytes: Long,
 )
+
+internal object ModelBundleDownloadLocks {
+    private val locks = ConcurrentHashMap<String, Mutex>()
+
+    fun forDirectory(directory: File): Mutex =
+        locks.computeIfAbsent(directory.absolutePath) { Mutex() }
+}
+
+internal suspend fun <T> withModelBundleDownloadLock(
+    directory: File,
+    block: suspend () -> T,
+): T = ModelBundleDownloadLocks.forDirectory(directory).withLock { block() }
 
 internal fun isTrustedModelDownloadUrl(url: URL, trustedDomains: Set<String>): Boolean {
     if (url.protocol != "https" || (url.port != -1 && url.port != 443)) return false
@@ -72,7 +87,15 @@ internal class VerifiedModelBundleStore(
 
     suspend fun download(
         onProgress: suspend (ModelDownloadProgress) -> Unit,
-    ) = withContext(Dispatchers.IO) {
+    ) = withModelBundleDownloadLock(modelDirectory) {
+        withContext(Dispatchers.IO) {
+            downloadModelBundle(onProgress)
+        }
+    }
+
+    private suspend fun downloadModelBundle(
+        onProgress: suspend (ModelDownloadProgress) -> Unit,
+    ) {
         if (!modelDirectory.isDirectory && !modelDirectory.mkdirs()) {
             throw IOException("Could not create the model directory")
         }
