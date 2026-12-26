@@ -1,6 +1,14 @@
 package io.github.romanvrable.localskydive.vision
 
+import io.github.romanvrable.localskydive.inference.InferenceCoordinator
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 internal class SicoRequest(
     val systemPrompt: String,
@@ -28,14 +36,38 @@ internal interface SicoSession {
     fun generate(image: ByteArray, request: SicoRequest, progress: SicoProgress? = null): String
 }
 
+/** What a loaded model depends on; a request needing anything else loads it afresh. */
+private data class LoadKey(
+    val modelPath: String,
+    val projectorPath: String,
+    val backendDirectory: String,
+    val threads: Int,
+    val imageTokens: Int,
+    val useGpu: Boolean,
+    val stateCache: String,
+)
+
+private class Loaded(val key: LoadKey, val device: String, val options: EngineOptions)
+
 internal object SicoVisionEngine {
     private val sessions = VisionSessionCoordinator()
     private val requests = AtomicLong()
     @Volatile private var libraryLoaded = false
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    // Only touched inside a session, which the coordinator runs one at a time.
+    private var loaded: Loaded? = null
+
+    @Volatile private var idleRelease: Job? = null
+
+    @Volatile private var stoppedRequest = 0L
 
     fun nextRequestId(): Long = requests.incrementAndGet()
 
-    /** Loads the model, runs [block] against it and unloads it again. */
+    /**
+     * Runs [block] against the model, loading it unless it is still loaded from before. Afterwards
+     * it stays loaded for [EngineOptions.keepLoadedMillis], so a following request starts at once.
+     */
     suspend fun <T> withModel(
         requestId: Long,
         modelPath: String,
@@ -45,20 +77,15 @@ internal object SicoVisionEngine {
         onModelLoaded: suspend () -> Unit = {},
         block: suspend (SicoSession) -> T,
     ): T {
+        val key = LoadKey(
+            modelPath, projectorPath, backendDirectory,
+            options.threads, options.imageTokens, options.useGpu, options.stateCache,
+        )
         var loadedOn = ""
-        // The coordinator runs one session at a time, so no other request can clear this mark.
-        // Loading compiles GPU kernels in the driver, which can crash the whole app.
-        fun <R> marked(call: () -> R): R {
-            if (!options.useGpu) return call()
-            options.onGpuUse(true)
-            return try {
-                call()
-            } finally {
-                options.onGpuUse(false)
-            }
-        }
+        var failed = false
         return sessions.run(
             begin = {
+                idleRelease?.cancel()
                 if (!libraryLoaded) {
                     System.loadLibrary("localskydive_inference")
                     libraryLoaded = true
@@ -66,36 +93,91 @@ internal object SicoVisionEngine {
                 nativeBegin(requestId)
             },
             load = {
-                loadedOn = marked {
-                    nativeLoad(
-                        modelPath, projectorPath, backendDirectory,
-                        options.threads, options.imageTokens, options.useGpu, options.stateCache,
-                    )
+                val warm = loaded?.takeIf { it.key == key }
+                if (warm != null) {
+                    loadedOn = warm.device
+                } else {
+                    loaded = null
+                    // Loading compiles GPU kernels in the driver, which can crash the whole app.
+                    loadedOn = marked(options) {
+                        nativeLoad(
+                            modelPath, projectorPath, backendDirectory,
+                            options.threads, options.imageTokens, options.useGpu, options.stateCache,
+                        )
+                    }
+                    loaded = Loaded(key, loadedOn, options)
                 }
             },
             infer = {
-                block(
-                    object : SicoSession {
-                        override val device = loadedOn
+                try {
+                    block(
+                        object : SicoSession {
+                            override val device = loadedOn
 
-                        override fun generate(image: ByteArray, request: SicoRequest, progress: SicoProgress?) =
-                            marked {
-                                nativeGenerate(
-                                    image,
-                                    request.systemPrompt,
-                                    request.textBeforeImage,
-                                    request.textAfterImage,
-                                    request.thinking,
-                                    request.maxTokens,
-                                    progress,
-                                )
-                            }
-                    },
-                )
+                            override fun generate(image: ByteArray, request: SicoRequest, progress: SicoProgress?) =
+                                marked(options) {
+                                    nativeGenerate(
+                                        image,
+                                        request.systemPrompt,
+                                        request.textBeforeImage,
+                                        request.textAfterImage,
+                                        request.thinking,
+                                        request.maxTokens,
+                                        progress,
+                                    )
+                                }
+                        },
+                    )
+                } catch (error: Throwable) {
+                    // A stopped request leaves the model usable: the next one resets its state.
+                    failed = error !is CancellationException && stoppedRequest != requestId
+                    throw error
+                }
             },
-            release = { marked { nativeUnload() } },
+            release = {
+                if (failed || options.keepLoadedMillis <= 0) {
+                    unload()
+                } else {
+                    idleRelease = scope.launch {
+                        delay(options.keepLoadedMillis)
+                        release()
+                    }
+                }
+            },
             onModelLoaded = onModelLoaded,
         )
+    }
+
+    /** Loads the model ahead of a likely request, if it is not loaded yet. */
+    suspend fun preload(
+        modelPath: String,
+        projectorPath: String,
+        backendDirectory: String,
+        options: EngineOptions,
+    ) = withModel(nextRequestId(), modelPath, projectorPath, backendDirectory, options) { }
+
+    /** Frees the model once no request is using it. */
+    suspend fun release() = InferenceCoordinator.run { unload() }
+
+    /** Like [release], without waiting; for when Android is short of memory. */
+    fun releaseSoon() {
+        scope.launch { release() }
+    }
+
+    private fun unload() {
+        val model = loaded
+        loaded = null
+        if (libraryLoaded) marked(model?.options) { nativeUnload() }
+    }
+
+    private fun <R> marked(options: EngineOptions?, call: () -> R): R {
+        if (options?.useGpu != true) return call()
+        options.onGpuUse(true)
+        return try {
+            call()
+        } finally {
+            options.onGpuUse(false)
+        }
     }
 
     /** The CPU features llama.cpp uses on this device, for timing reports. */
@@ -132,6 +214,7 @@ internal object SicoVisionEngine {
     }
 
     fun cancel(requestId: Long) {
+        stoppedRequest = requestId
         if (libraryLoaded) nativeCancel(requestId)
     }
 

@@ -22,6 +22,10 @@ class InstantCommandTest {
             "Open settings" to InstantCommand.SettingsPage(Page.ALL),
             "go to the home screen" to InstantCommand.Home,
             "Take a screenshot" to InstantCommand.Screenshot,
+            "Go back" to InstantCommand.Back,
+            "zurück" to InstantCommand.Back,
+            "scroll down" to InstantCommand.Scroll(true),
+            "Scroll nach oben" to InstantCommand.Scroll(false),
         )
         expected.forEach { (task, command) -> assertEquals(task, command, InstantCommand.parse(task)) }
     }

@@ -76,6 +76,37 @@ class SicoVisionEngineTest {
     }
 
     @Test
+    fun aKeptModelAnswersTheSameAfterAStoppedRequest() = runBlocking {
+        val request = SicoRequest(
+            systemPrompt = File("src/main/assets/${SicoProtocol.SYSTEM_PROMPT_ASSET}").readText(),
+            textBeforeImage = SicoProtocol.userPrompt("Tap the blue rectangle", emptyList()),
+            thinking = true,
+            maxTokens = 1536,
+        )
+        var loads = 0
+        suspend fun ask(id: Long, progress: SicoProgress? = null) = SicoVisionEngine.withModel(
+            id,
+            models.resolve(SicoVisionModel.modelFileName).absolutePath,
+            models.resolve(SicoVisionModel.projectorFileName).absolutePath,
+            File("build/sico-host/bin").absolutePath,
+            EngineOptions(keepLoadedMillis = 60_000, useGpu = true, onGpuUse = { if (it) loads++ }),
+        ) { it.generate(screenshot, request, progress) }
+
+        val fresh = ask(SicoVisionEngine.nextRequestId())
+        val stopped = SicoVisionEngine.nextRequestId()
+        val stopAfterFirstWords = object : SicoProgress {
+            override fun onImageRead(millis: Long, tokens: Int) = Unit
+            override fun onReply(text: String) = SicoVisionEngine.cancel(stopped)
+            override fun onFinished(promptMillis: Long, replyMillis: Long, tokens: Int) = Unit
+        }
+        assertTrue(runCatching { ask(stopped, stopAfterFirstWords) }.isFailure)
+        assertEquals(fresh, ask(SicoVisionEngine.nextRequestId()))
+        // One load, then one GPU mark per request: the model was never loaded again.
+        assertEquals(1 + 3, loads)
+        SicoVisionEngine.release()
+    }
+
+    @Test
     fun laterSessionsReuseTheSavedInstructions() = runBlocking {
         val cache = Files.createTempDirectory("sico-state").toFile()
         val request = SicoRequest(

@@ -79,10 +79,10 @@
     <string-array name="task_examples">
         <item>Turn on the flashlight</item>
         <item>Set a timer for 5 minutes</item>
-        <item>Show my Wi-Fi settings</item>
+        <item>Open Settings and tap Network &amp; internet</item>
     </string-array>
     <string name="task_start">Start</string>
-    <string name="task_help">Flashlight, timers, alarms and opening apps happen at once. Other tasks go one step at a time, with Stop on screen, asking before risky steps.</string>
+    <string name="task_help">Flashlight, timers, alarms, opening apps and tapping things you name, such as “open WhatsApp and go to the chat with Mom”, happen without waiting for the model. Other tasks go one step at a time, with Stop on screen, asking before risky steps.</string>
     <string name="running_title">Working on it</string>
     <string name="control_off">Phone control is off</string>
     <string name="control_not_connected">Phone control is not connected. Turn it off and on again in Accessibility settings.</string>
@@ -93,10 +93,7 @@
     <string name="history_hide_steps">Hide steps</string>
     <string name="history_clear">Clear history</string>
     <string name="history_memory_only">Kept only until the app is closed by Android; never saved to storage.</string>
-    <string name="hud_step_short">Step %1$d</string>
-    <string name="hud_elapsed">%1$d s</string>
-    <string name="hud_waiting">Waiting for you</string>
-    <string name="hud_finished">Finished</string>
+    <string name="hud_step_short">Step %1$02d</string>
     <string name="agent_allow">Allow</string>
     <string name="agent_skip">Skip</string>
     <string name="agent_stop">Stop</string>
@@ -137,5 +134,11 @@
     <string name="gpu_help">May make each step much faster. If the app closes while using it, this turns itself off. Step timings are under Show steps.</string>
     <string name="gpu_crashed">Turned off because the app stopped while using the GPU.</string>
     <string name="privacy_control">Screens, voice and tasks stay on this phone and are not saved. Phone control acts only during a task you started; screen questions never act.</string>
+    <string name="crash_title">Nachtsprung stopped unexpectedly</string>
+    <string name="crash_while">While %1$s, %2$s.</string>
+    <string name="crash_cause">Last time, %1$s.</string>
+    <string name="crash_note">The report has technical details only: no tasks, screens or voice.</string>
+    <string name="crash_copy">Copy report</string>
+    <string name="crash_dismiss">Dismiss</string>
     <string name="privacy_picker">This edition reads only the screenshot you choose. It cannot operate your phone, and has no Accessibility service or floating button.</string>
 </resources>

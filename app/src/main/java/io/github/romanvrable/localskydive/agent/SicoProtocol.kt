@@ -29,7 +29,8 @@ internal object SicoProtocol {
         if (summary.isNotEmpty()) return summary
         val reasoning = reply.substringBefore("</think>").replace("<think>", "")
             .replace(Regex("""\s+"""), " ").trim()
-        return if (reasoning.length > 90) "…" + reasoning.takeLast(90) else reasoning
+        // Cut at a word, so the tail does not start mid-word.
+        return if (reasoning.length > 90) "…" + reasoning.takeLast(90).substringAfter(' ') else reasoning
     }
 
     /** Plain text for the reply to a screen question: the answer, or the step it proposes. */

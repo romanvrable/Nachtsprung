@@ -27,34 +27,39 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import io.github.romanvrable.localskydive.MainActivity
 import io.github.romanvrable.localskydive.R
+import io.github.romanvrable.localskydive.agent.AgentAction
 import io.github.romanvrable.localskydive.agent.AgentOutcome
 import io.github.romanvrable.localskydive.agent.AgentRunStore
 import io.github.romanvrable.localskydive.agent.AgentRunner
 import io.github.romanvrable.localskydive.agent.AgentSafetyPolicy
 import io.github.romanvrable.localskydive.agent.InstantCommand
 import io.github.romanvrable.localskydive.agent.OpenAppRequest
+import io.github.romanvrable.localskydive.agent.SafetyDecision
 import io.github.romanvrable.localskydive.agent.ScreenElement
 import io.github.romanvrable.localskydive.agent.ScreenObservation
 import io.github.romanvrable.localskydive.agent.ScreenObservationRepository
+import io.github.romanvrable.localskydive.agent.ScrollDirection
 import io.github.romanvrable.localskydive.agent.SicoProtocol
+import io.github.romanvrable.localskydive.agent.StepPlan
+import io.github.romanvrable.localskydive.agent.StepRunner
 import io.github.romanvrable.localskydive.agent.screenshotSize
+import io.github.romanvrable.localskydive.diagnostics.CrashReports
 import io.github.romanvrable.localskydive.ui.RunHistory
 import io.github.romanvrable.localskydive.ui.plainMessage
-import io.github.romanvrable.localskydive.vision.Acceleration
-import io.github.romanvrable.localskydive.vision.EngineOptions
 import io.github.romanvrable.localskydive.vision.SicoProgress
 import io.github.romanvrable.localskydive.vision.SicoRequest
-import io.github.romanvrable.localskydive.vision.SicoSession
 import io.github.romanvrable.localskydive.vision.SicoVisionEngine
 import io.github.romanvrable.localskydive.vision.SicoVisionModel
 import io.github.romanvrable.localskydive.vision.SicoVisionModelStore
-import io.github.romanvrable.localskydive.vision.stateCache
+import io.github.romanvrable.localskydive.vision.engineOptions
 import java.lang.ref.WeakReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -67,6 +72,8 @@ class PhoneAccessibilityService : AccessibilityService() {
     private var overlay: AgentOverlay? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var run: Job? = null
+    /** Installed apps by name, read ahead because reading every name can take seconds. */
+    private var installedApps: Deferred<Map<String, ActivityInfo>>? = null
     private var requestId = 0L
     /** The run whose result has not been shown yet, or 0. */
     private var activeRun = 0L
@@ -81,6 +88,11 @@ class PhoneAccessibilityService : AccessibilityService() {
             overlay?.concealResult()
         }
     }
+    private val appsChanged = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            loadApps()
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -92,18 +104,34 @@ class PhoneAccessibilityService : AccessibilityService() {
             IntentFilter(Intent.ACTION_SCREEN_OFF),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+        val packageChanges = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addDataScheme("package")
+        }
+        ContextCompat.registerReceiver(this, appsChanged, packageChanges, ContextCompat.RECEIVER_NOT_EXPORTED)
+        loadApps()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.packageName?.toString() != packageName) {
             lastScreenEvent = SystemClock.uptimeMillis()
+        } else if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            event.className == MainActivity::class.java.name && activeRun == 0L
+        ) {
+            // The app shows the result itself.
+            overlay?.dismissResult()
         }
     }
 
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
-        if (overlay != null) unregisterReceiver(screenOff)
+        if (overlay != null) {
+            unregisterReceiver(screenOff)
+            unregisterReceiver(appsChanged)
+        }
         stopRun()
         overlay?.remove()
         overlay = null
@@ -126,15 +154,12 @@ class PhoneAccessibilityService : AccessibilityService() {
         overlay.startRun(task)
         run = scope.launch {
             var outcome: AgentOutcome = AgentOutcome.Stopped("You stopped the task")
+            val apps = suspend { (installedApps ?: loadApps()).await() }
             try {
-                val done = runInstantly(task)
-                if (done != null) {
-                    outcome = AgentOutcome.Done(done)
-                } else {
-                    overlay.showRunning(preparing)
-                    delay(1_000) // Let the app behind Nachtsprung come back to the front.
-                    outcome = runAgent(id, task, overlay)
-                }
+                // The cursor appears at once, except for commands done before anyone could see it.
+                if (InstantCommand.parse(task) == null) overlay.showRunning(preparing)
+                val done = runInstantly(task, apps)
+                outcome = if (done != null) AgentOutcome.Done(done) else runAgent(id, task, overlay, apps())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -148,29 +173,62 @@ class PhoneAccessibilityService : AccessibilityService() {
         return true
     }
 
-    private suspend fun runAgent(id: Long, task: String, overlay: AgentOverlay): AgentOutcome {
+    private suspend fun runAgent(
+        id: Long,
+        task: String,
+        overlay: AgentOverlay,
+        apps: Map<String, ActivityInfo>,
+    ): AgentOutcome {
+        val device = AccessibilityAgentDevice(this, overlay)
+        val plan = StepPlan.parse(task, apps.keys)
+        // Opening a named app directly saves several slow model steps, and shows at once that the
+        // task is under way.
+        val name = OpenAppRequest.match(task, apps.keys)?.label ?: plan?.app
+        // Otherwise the app behind Nachtsprung, or behind its task box, takes a moment to return.
+        if (name == null) awaitFront { it != packageName }
+        val before = if (name != null && plan == null) device.capture() else null
+        val app = name?.let(apps::getValue)?.takeIf { !isSensitive(it) }
+        val onStatus: suspend (String) -> Unit = { status ->
+            withContext(Dispatchers.Main) {
+                overlay.showRunning(status)
+                AgentRunStore.status(status)
+            }
+        }
+        // A cold app can take seconds to appear.
+        if (app != null) onStatus(getString(R.string.app_opening, name))
+        val opened = name?.takeIf { app != null && openApp(app) }
+        // Named things are tapped by their labels on screen, without the slow model.
+        val named = plan?.takeIf { it.app == null || it.app == opened }
+        // The bubble keeps saying it is opening the app until the app is there.
+        if (named != null && app != null && opened != null) awaitFront { it == app.packageName }
+        val done = mutableListOf<String>()
+        if (opened != null) {
+            AgentRunStore.step("Opened $opened")
+            overlay.noteStep("Opened $opened")
+            done += "Opened $opened."
+        }
+        val onStep: suspend (String) -> Unit = { line ->
+            AgentRunStore.step(line)
+            withContext(Dispatchers.Main) { overlay.noteStep(line) }
+        }
+        if (named != null) {
+            CrashReports.doing(this, "tapping a named item")
+            val outcome = StepRunner(device, device)
+                .run(named.targets, done, onStatus, onStep, appOpened = opened != null)
+            if (outcome is AgentOutcome.Done && opened != null) {
+                return AgentOutcome.Done(getString(R.string.opened_then, opened, outcome.message))
+            }
+            if (outcome != null) return outcome
+        }
         val models = SicoVisionModelStore(applicationContext)
         check(models.isInstalled()) { "Open Nachtsprung and finish the download first" }
         val systemPrompt = assets.open(SicoProtocol.SYSTEM_PROMPT_ASSET).bufferedReader().use {
             it.readText()
         }
-        val device = AccessibilityAgentDevice(this, overlay)
-        // Opening a named app directly saves several slow model steps. Doing it before the model
-        // loads also shows at once that the task is under way.
-        val before = device.capture()
-        val opened = findApp(task)?.let { (app, activity) -> app.label.takeIf { openApp(activity) } }
-        if (opened != null) {
-            AgentRunStore.step("Opened $opened")
-            overlay.noteStep("Opened $opened")
-        }
         val loading = getString(R.string.run_loading)
-        overlay.showRunning(loading)
-        AgentRunStore.status(loading)
-        val options = EngineOptions(
-            useGpu = Acceleration.useGpu(this),
-            stateCache = stateCache(this),
-            onGpuUse = { Acceleration.markUsing(this, it) },
-        )
+        onStatus(loading)
+        val options = engineOptions(this)
+        CrashReports.doing(this, if (options.useGpu) "loading the model on the GPU" else "loading the model")
         val loadStarted = SystemClock.elapsedRealtime()
         return SicoVisionEngine.withModel(
             id,
@@ -185,48 +243,32 @@ class PhoneAccessibilityService : AccessibilityService() {
                 "    Model ready in ${seconds(SystemClock.elapsedRealtime() - loadStarted)} on " +
                     "${session.device}, ${options.threads} threads ($features)",
             )
-            if (opened != null) device.settle(before, 6_000)
-            operate(id, task, overlay, device, session, systemPrompt, opened)
+            if (before != null) device.settle(before, 6_000)
+            AgentRunner(
+                device = device,
+                model = { prompt, screenshot ->
+                    val request = SicoRequest(
+                        systemPrompt,
+                        textBeforeImage = prompt,
+                        thinking = true,
+                        maxTokens = MAX_REPLY_TOKENS,
+                    )
+                    val progress = StepProgress(id, overlay)
+                    val reply = session.generate(screenshot, request, progress)
+                    AgentRunStore.step(progress.timings)
+                    reply
+                },
+            ).run(
+                task,
+                onStatus = { status ->
+                    // "Step 2: reading the screen…" is noted as "reading the screen, step 2".
+                    CrashReports.doing(this@PhoneAccessibilityService, status.removeSuffix("…").replace(stepStatus, "$2, step $1"))
+                    onStatus(status)
+                },
+                onStep = onStep,
+                earlierSteps = done,
+            )
         }
-    }
-
-    private suspend fun operate(
-        id: Long,
-        task: String,
-        overlay: AgentOverlay,
-        device: AccessibilityAgentDevice,
-        session: SicoSession,
-        systemPrompt: String,
-        opened: String?,
-    ): AgentOutcome {
-        return AgentRunner(
-            device = device,
-            model = { prompt, screenshot ->
-                val request = SicoRequest(
-                    systemPrompt,
-                    textBeforeImage = prompt,
-                    thinking = true,
-                    maxTokens = MAX_REPLY_TOKENS,
-                )
-                val progress = StepProgress(id, overlay)
-                val reply = session.generate(screenshot, request, progress)
-                AgentRunStore.step(progress.timings)
-                reply
-            },
-        ).run(
-            task,
-            onStatus = { status ->
-                withContext(Dispatchers.Main) {
-                    overlay.showRunning(status)
-                    AgentRunStore.status(status)
-                }
-            },
-            onStep = { line ->
-                AgentRunStore.step(line)
-                withContext(Dispatchers.Main) { overlay.noteStep(line) }
-            },
-            earlierSteps = listOfNotNull(opened?.let { "Opened $it." }),
-        )
     }
 
     /** Shows what a model step is doing now and keeps how long each part took. */
@@ -254,12 +296,13 @@ class PhoneAccessibilityService : AccessibilityService() {
     private fun seconds(millis: Long) = "%.1f s".format(millis / 1000f)
 
     /** Carries out a request that needs no model. Returns what was done, or null to use the model. */
-    private suspend fun runInstantly(task: String): String? {
+    private suspend fun runInstantly(task: String, apps: suspend () -> Map<String, ActivityInfo>): String? {
         val command = InstantCommand.parse(task)
         if (command == null) {
-            val (app, activity) = findApp(task) ?: return null
-            if (!app.onlyOpening) return null
-            return getString(R.string.app_opened, app.label).takeIf { openApp(activity) }
+            val installed = apps()
+            val match = OpenAppRequest.match(task, installed.keys)?.takeIf { it.onlyOpening } ?: return null
+            val app = installed.getValue(match.label)
+            return getString(R.string.app_opened, match.label).takeIf { !isSensitive(app) && openApp(app) }
         }
         return when (command) {
             is InstantCommand.Torch ->
@@ -288,7 +331,26 @@ class PhoneAccessibilityService : AccessibilityService() {
                 }
                 global(GLOBAL_ACTION_TAKE_SCREENSHOT, R.string.took_screenshot)
             }
+            InstantCommand.Back -> {
+                delay(800)
+                global(GLOBAL_ACTION_BACK, R.string.went_back)
+            }
+            is InstantCommand.Scroll -> {
+                delay(800)
+                scroll(command.down)
+            }
         }
+    }
+
+    /** One swipe on the screen in front, under the same checks as the agent's. */
+    private suspend fun scroll(down: Boolean): String? {
+        val device = AccessibilityAgentDevice(this, overlay ?: return null)
+        val screen = device.capture()
+        val action = AgentAction.Scroll(if (down) ScrollDirection.DOWN else ScrollDirection.UP)
+        val decision = AgentSafetyPolicy.evaluate(action, device.target(action, screen))
+        check(decision == SafetyDecision.Allow) { (decision as? SafetyDecision.Block)?.reason.orEmpty() }
+        val done = getString(if (down) R.string.scrolled_down else R.string.scrolled_up)
+        return done.takeIf { device.perform(action, screen) == null }
     }
 
     private fun setTorch(on: Boolean): Boolean {
@@ -339,17 +401,23 @@ class PhoneAccessibilityService : AccessibilityService() {
         (seconds % 60).takeIf { it > 0 }?.let { "$it s" },
     ).joinToString(" ")
 
-    /** The installed app the task asks to open, unless Nachtsprung stays out of it. */
-    private suspend fun findApp(task: String): Pair<OpenAppRequest.Match, ActivityInfo>? =
-        withContext(Dispatchers.Default) {
-            val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val apps = packageManager.queryIntentActivities(launcher, 0).associateBy {
-                it.loadLabel(packageManager).toString()
-            }
-            val match = OpenAppRequest.match(task, apps.keys) ?: return@withContext null
-            val activity = apps.getValue(match.label).activityInfo
-            if (AgentSafetyPolicy.isSensitiveApp(activity.packageName)) null else match to activity
+    /** Reads the installed apps with a launcher icon, by name. */
+    private fun loadApps(): Deferred<Map<String, ActivityInfo>> = scope.async(Dispatchers.Default) {
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        packageManager.queryIntentActivities(launcher, 0).associate {
+            it.loadLabel(packageManager).toString() to it.activityInfo
         }
+    }.also { installedApps = it }
+
+    private fun isSensitive(app: ActivityInfo) = AgentSafetyPolicy.isSensitiveApp(app.packageName)
+
+    /** Waits a few seconds at most for the app in front to be one that [wanted] accepts. */
+    private suspend fun awaitFront(wanted: (String?) -> Boolean) {
+        repeat(60) {
+            if (wanted(rootInActiveWindow?.packageName?.toString())) return
+            delay(100)
+        }
+    }
 
     private fun openApp(activity: ActivityInfo): Boolean = open(
         Intent(Intent.ACTION_MAIN)
@@ -376,7 +444,13 @@ class PhoneAccessibilityService : AccessibilityService() {
         }
         AgentRunStore.finish(result)
         RunHistory.add(currentTask, result, AgentRunStore.state.value.steps)
-        overlay?.showResult(result, closeAfterMillis = 4_000L.takeIf { outcome is AgentOutcome.Done })
+        CrashReports.doing(this, null)
+        overlay?.showResult(
+            // The bubble's own header already says it stopped.
+            if (outcome is AgentOutcome.Stopped) plainMessage(outcome.message) else result,
+            succeeded = outcome !is AgentOutcome.Stopped && outcome !is AgentOutcome.Infeasible,
+            closeAfterMillis = 4_000L.takeIf { outcome is AgentOutcome.Done },
+        )
     }
 
     private fun stopRun() {
@@ -573,6 +647,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         private const val MAX_ELEMENT_TEXT = 160
         private const val MAX_TOTAL_TEXT = 8_000
         private const val MAX_REPLY_TOKENS = 1_536
+        private val stepStatus = Regex("""^Step (\d+): (.*)""")
         @Volatile
         private var connectedService: WeakReference<PhoneAccessibilityService>? = null
 

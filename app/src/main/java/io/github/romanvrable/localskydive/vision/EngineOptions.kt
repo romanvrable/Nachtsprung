@@ -15,10 +15,14 @@ internal data class EngineOptions(
     val stateCache: String = "",
     /** Told true while native code uses the GPU, false after, so a crash there gets noticed. */
     val onGpuUse: (Boolean) -> Unit = {},
+    /** How long the model stays loaded after the request, so a following one starts at once. */
+    val keepLoadedMillis: Long = 0,
 ) {
     companion object {
         /** Measured with the 4B model: as accurate on small targets as 1024, and about 30% faster. */
         const val IMAGE_TOKENS = 768
+
+        const val KEEP_LOADED_MILLIS = 3 * 60_000L
     }
 }
 

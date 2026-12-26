@@ -5,6 +5,7 @@
     <string name="run_loading">Loading the model…</string>
     <string name="run_thinking">Thinking…</string>
     <string name="app_opened">Opened %1$s</string>
+    <string name="app_opening">Opening %1$s…</string>
     <string name="torch_on">Flashlight is on</string>
     <string name="torch_off">Flashlight is off</string>
     <string name="timer_set">Check your clock app for the %1$s timer</string>
@@ -13,6 +14,14 @@
     <string name="went_home">Went to the home screen</string>
     <string name="opened_notifications">Opened notifications</string>
     <string name="took_screenshot">Took a screenshot</string>
+    <string name="went_back">Went back</string>
+    <string name="scrolled_down">Scrolled down</string>
+    <string name="scrolled_up">Scrolled up</string>
+    <string name="opened_then">Opened %1$s. %2$s</string>
+    <string name="hud_elapsed">%1$d s</string>
+    <string name="hud_waiting">Your call</string>
+    <string name="hud_finished">Done</string>
+    <string name="hud_stopped">Stopped</string>
     <string name="screenshot_sensitive">Nachtsprung does not capture password, banking or payment apps</string>
     <string name="accessibility_overlay_status">Capture this screen</string>
     <string name="accessibility_overlay_description">Capture this screen and return to Nachtsprung</string>

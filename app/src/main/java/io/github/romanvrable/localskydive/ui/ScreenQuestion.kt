@@ -9,13 +9,12 @@ import androidx.lifecycle.lifecycleScope
 import io.github.romanvrable.localskydive.R
 import io.github.romanvrable.localskydive.agent.ScreenObservation
 import io.github.romanvrable.localskydive.agent.SicoProtocol
-import io.github.romanvrable.localskydive.vision.Acceleration
-import io.github.romanvrable.localskydive.vision.EngineOptions
+import io.github.romanvrable.localskydive.diagnostics.CrashReports
 import io.github.romanvrable.localskydive.vision.ScreenAnalysisMode
 import io.github.romanvrable.localskydive.vision.SicoVisionEngine
 import io.github.romanvrable.localskydive.vision.SicoVisionModel
 import io.github.romanvrable.localskydive.vision.SicoVisionModelStore
-import io.github.romanvrable.localskydive.vision.stateCache
+import io.github.romanvrable.localskydive.vision.engineOptions
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -71,7 +70,7 @@ internal class ScreenQuestion(private val activity: ComponentActivity) {
                     .joinToString(" | ")
                     .take(4000)
                 val image = withContext(Dispatchers.Default) { encode(observation.screenshot) }
-                val gpu = Acceleration.useGpu(activity)
+                CrashReports.doingInBackground(activity, "answering a screen question")
                 val reply = SicoVisionEngine.analyze(
                     requestId = id,
                     modelPath = models.modelPath(SicoVisionModel.modelFileName),
@@ -80,11 +79,7 @@ internal class ScreenQuestion(private val activity: ComponentActivity) {
                     image = image,
                     task = prompt,
                     accessibilityLabels = labels,
-                    options = EngineOptions(
-                        useGpu = gpu,
-                        stateCache = stateCache(activity),
-                        onGpuUse = { Acceleration.markUsing(activity, it) },
-                    ),
+                    options = engineOptions(activity),
                 ) {
                     withContext(Dispatchers.Main) {
                         status = activity.getString(R.string.ask_thinking)
@@ -102,6 +97,7 @@ internal class ScreenQuestion(private val activity: ComponentActivity) {
                 error = activity.getString(R.string.runtime_unavailable)
                 status = ""
             } finally {
+                CrashReports.doingInBackground(activity, null)
                 running = false
                 job = null
             }

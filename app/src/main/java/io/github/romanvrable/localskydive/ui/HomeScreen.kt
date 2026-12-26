@@ -1,5 +1,7 @@
 package io.github.romanvrable.localskydive.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +28,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -46,8 +49,12 @@ import io.github.romanvrable.localskydive.agent.ScreenObservationRepository
 import io.github.romanvrable.localskydive.assistant.AssistantPreferencesViewModel
 import io.github.romanvrable.localskydive.assistant.AssistantSetup
 import io.github.romanvrable.localskydive.assistant.ModelKind
+import io.github.romanvrable.localskydive.diagnostics.CrashReport
+import io.github.romanvrable.localskydive.diagnostics.CrashReports
 import io.github.romanvrable.localskydive.vision.Acceleration
 import io.github.romanvrable.localskydive.vision.ScreenAnalysisMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal class HomeActions(
     val startTask: (String) -> Unit,
@@ -79,6 +86,7 @@ internal fun HomeScreen(
 
     val main: @Composable ColumnScope.() -> Unit = {
         Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)
+        CrashCard()
         if (controlEdition && !controlEnabled) {
             SectionCard(stringResource(R.string.control_off)) {
                 Button(onClick = { actions.resumeSetup(SetupStep.PHONE_CONTROL) }) {
@@ -171,6 +179,39 @@ internal fun HomeScreen(
                 main()
                 side()
             }
+        }
+    }
+}
+
+/** Why the app last stopped unexpectedly, with a report to copy; shown until dismissed. */
+@Composable
+private fun CrashCard() {
+    val context = LocalContext.current
+    var report by remember { mutableStateOf<CrashReport?>(null) }
+    LaunchedEffect(Unit) { report = withContext(Dispatchers.IO) { CrashReports.latest(context) } }
+    val crash = report ?: return
+    SectionCard(stringResource(R.string.crash_title)) {
+        Text(
+            if (crash.doing.isEmpty()) {
+                stringResource(R.string.crash_cause, crash.cause)
+            } else {
+                stringResource(R.string.crash_while, crash.doing, crash.cause)
+            },
+        )
+        Text(stringResource(R.string.crash_note), style = MaterialTheme.typography.bodySmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    context.getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("Nachtsprung report", crash.details))
+                },
+            ) { Text(stringResource(R.string.crash_copy)) }
+            TextButton(
+                onClick = {
+                    CrashReports.dismiss(context, crash)
+                    report = null
+                },
+            ) { Text(stringResource(R.string.crash_dismiss)) }
         }
     }
 }

@@ -45,6 +45,35 @@ class AgentSafetyPolicyTest {
     }
 
     @Test
+    fun judgesAChatRowByItsNameNotItsMessage() {
+        val row = listOf(
+            ElementText("Profile photo", isDescription = true, left = 0, top = 0, bottom = 90),
+            ElementText("12:30", isDescription = false, left = 900, top = 8, bottom = 40),
+            ElementText("Mom", isDescription = false, left = 120, top = 10, bottom = 48),
+            ElementText("ok, I'll pay you back, call me", isDescription = false, left = 120, top = 52, bottom = 88),
+        )
+        assertEquals(listOf("Mom"), controlLabels(row, isListRow = true))
+        assertEquals(SafetyDecision.Allow, decide(click, on(*controlLabels(row, isListRow = true).toTypedArray())))
+        // Outside a list, every text still counts.
+        assertTrue(decide(click, on(*controlLabels(row, isListRow = false).toTypedArray())) is SafetyDecision.Block)
+        // A row that calls says so in its description.
+        val caller = row + ElementText("Call Mom", isDescription = true, left = 800, top = 20, bottom = 80)
+        assertTrue(decide(click, on(*controlLabels(caller, isListRow = true).toTypedArray())) is SafetyDecision.Confirm)
+    }
+
+    @Test
+    fun judgesOtherListEntriesByAllTheySay() {
+        // Without a time beside it, the second line is no one's message.
+        val offer = listOf(
+            ElementText("Premium", isDescription = false, left = 0, top = 0, bottom = 40),
+            ElementText("Subscribe for €4.99 a month", isDescription = false, left = 0, top = 44, bottom = 80),
+        )
+        assertTrue(decide(click, on(*controlLabels(offer, isListRow = true).toTypedArray())) is SafetyDecision.Block)
+        // Its title still names it.
+        assertEquals(listOf("Premium"), elementNames(offer, isListRow = true))
+    }
+
+    @Test
     fun guardsSystemPanelsAndSettingsToggles() {
         val settings = on("Wi-Fi").copy(
             packageName = "com.android.settings",

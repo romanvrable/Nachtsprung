@@ -1,5 +1,8 @@
 <resources>
-    <style name="Theme.Nachtsprung" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.Nachtsprung" parent="android:Theme.Material.NoActionBar">
+        <!-- The same black as the app, so starting it never flashes. -->
+        <item name="android:windowBackground">@color/night</item>
+    </style>
     <style name="Theme.Composer" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>

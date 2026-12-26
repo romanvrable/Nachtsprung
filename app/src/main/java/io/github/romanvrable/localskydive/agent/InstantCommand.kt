@@ -12,6 +12,8 @@ internal sealed interface InstantCommand {
     data object Home : InstantCommand
     data object Notifications : InstantCommand
     data object Screenshot : InstantCommand
+    data object Back : InstantCommand
+    data class Scroll(val down: Boolean) : InstantCommand
 
     enum class Page { ALL, WIFI, BLUETOOTH, DISPLAY, SOUND, BATTERY, LOCATION, AIRPLANE, HOTSPOT, NFC }
 
@@ -120,6 +122,9 @@ internal sealed interface InstantCommand {
             Regex("""(?:go|take me) (?:to )?(?:the )?home(?: screen)?""").matches(text) -> Home
             Regex("""(?:open|show)(?: me)?(?: my| the)? notifications""").matches(text) -> Notifications
             Regex("""(?:take|make|grab) (?:a )?screenshot""").matches(text) -> Screenshot
+            Regex("""(?:go|navigate) back|(?:geh(?:e)? )?zurück""").matches(text) -> Back
+            Regex("""scroll (?:down|nach unten|runter)|(?:nach unten|runter) scrollen""").matches(text) -> Scroll(true)
+            Regex("""scroll (?:up|nach oben|hoch|rauf)|(?:nach oben|hoch|rauf) scrollen""").matches(text) -> Scroll(false)
             else -> null
         }
     }

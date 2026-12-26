@@ -41,7 +41,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val bars = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
+        val bars = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         val preferences = ViewModelProvider(this)[AssistantPreferencesViewModel::class.java]
         val setup = SetupProgress(

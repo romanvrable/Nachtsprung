@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +46,7 @@ import io.github.romanvrable.localskydive.ui.RunningTask
 import io.github.romanvrable.localskydive.ui.TaskComposer
 import io.github.romanvrable.localskydive.ui.VoiceInput
 import io.github.romanvrable.localskydive.ui.rememberInstalled
+import io.github.romanvrable.localskydive.vision.preloadModel
 
 /** The task box over whatever app is open, from the assistant gesture or Quick Settings tile. */
 class ComposerActivity : ComponentActivity() {
@@ -58,18 +60,15 @@ class ComposerActivity : ComponentActivity() {
             openApp()
             return
         }
-        // Light status icons over the dimmed app; navigation icons match the sheet.
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.auto(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT,
-            ),
-        )
+        // Light icons over the dimmed app and the dark sheet.
+        val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         val preferences = ViewModelProvider(this)[AssistantPreferencesViewModel::class.java]
         setContent {
             val run by AgentRunStore.state.collectAsState()
             val screenReady = rememberInstalled(ModelKind.SCREEN)
+            // Asking for the assistant is a good sign a request follows.
+            LaunchedEffect(screenReady) { if (screenReady && !run.running) preloadModel(this@ComposerActivity) }
             NachtsprungTheme {
                 Box(
                     modifier = Modifier.fillMaxSize()

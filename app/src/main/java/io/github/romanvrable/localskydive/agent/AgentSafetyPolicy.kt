@@ -3,6 +3,54 @@ package io.github.romanvrable.localskydive.agent
 /** How pressing Enter in the focused field would behave. */
 internal enum class SubmitKind { SEND, HARMLESS, UNKNOWN }
 
+/** A text on a touched element, and where it is on screen. */
+internal data class ElementText(
+    val text: String,
+    val isDescription: Boolean,
+    val left: Int,
+    val top: Int,
+    val bottom: Int,
+)
+
+/**
+ * What names an element: for a list row, such as a chat or a settings entry, its title, the
+ * leftmost text of its first line.
+ */
+internal fun elementNames(texts: List<ElementText>, isListRow: Boolean): List<String> {
+    val written = texts.filterNot { it.isDescription }
+    if (!isListRow || written.size < 2) return texts.map { it.text }.distinct()
+    // A time beside the title starts no lower than the title ends.
+    val first = written.minBy { it.top }
+    return listOf(written.filter { (it.top + it.bottom) / 2 <= first.bottom }.minBy { it.left }.text)
+}
+
+/** A time beside a conversation's title, such as "9:47 PM", "5 min", "Yesterday" or "12.3.26". */
+private val timestamp = Regex(
+    """\d{1,2}:\d{2}(\s?[ap]\.?m\.?)?|(vor )?\d+\s?(s|m|h|d|w|min|mins|minutes?|std|hours?|tg|tage?n?|days?)\.?( ago)?|""" +
+        """now|just now|jetzt|gerade( eben)?|yesterday|gestern|today|heute|""" +
+        """(mon|tue|wed|thu|fri|sat|sun|mo|di|mi|do|fr|sa|so)\.?|""" +
+        """(monday|tuesday|wednesday|thursday|friday|saturday|sunday)|""" +
+        """(montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonnabend|sonntag)|""" +
+        """(jan|feb|mar|mär|apr|may|mai|jun|jul|aug|sep|oct|okt|nov|dec|dez)\p{L}*\.? \d{1,2}|""" +
+        """\d{1,2}\.? (jan|feb|mar|mär|apr|may|mai|jun|jul|aug|sep|oct|okt|nov|dec|dez)\p{L}*\.?|""" +
+        """\d{1,2}[./]\d{1,2}[./](\d{4}|\d{2})?""",
+    RegexOption.IGNORE_CASE,
+)
+
+/**
+ * Which of a tapped element's texts say what tapping it does. A conversation, told apart by the
+ * time beside it, is judged by its title and by descriptions that open with an action, such as
+ * "Call Mom": its preview is someone's words, and an "ok" or "pay" there must not make opening it
+ * a risky step. Everything else, such as an offer card, is judged by all it says.
+ */
+internal fun controlLabels(texts: List<ElementText>, isListRow: Boolean): List<String> {
+    if (!isListRow || texts.none { !it.isDescription && timestamp.matches(it.text.trim()) }) {
+        return texts.map { it.text }.distinct()
+    }
+    val actions = texts.filter { it.isDescription && AgentSafetyPolicy.startsWithAction(it.text) }
+    return (elementNames(texts, isListRow) + actions.map { it.text }).distinct()
+}
+
 /** What the device knows about the screen element an action would touch. */
 internal data class ActionTarget(
     /** The active app. */
@@ -105,6 +153,10 @@ internal object AgentSafetyPolicy {
     /** Password, authenticator, banking and payment apps, which the agent does not even read. */
     fun isSensitiveApp(packageName: String) =
         packageName in sensitiveApps || sensitiveName.containsMatchIn(packageName)
+
+    /** Whether [text] opens with an action, as a button's description such as "Call Mom" does. */
+    fun startsWithAction(text: String) =
+        listOf(payment, consequential).any { it.find(text.trim())?.range?.first == 0 }
 
     fun evaluate(action: AgentAction, target: ActionTarget): SafetyDecision {
         when (action) {

@@ -21,6 +21,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
@@ -28,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import io.github.romanvrable.localskydive.R
 import io.github.romanvrable.localskydive.agent.AgentRunState
 import io.github.romanvrable.localskydive.assistant.ModelKind
+import io.github.romanvrable.localskydive.vision.preloadModel
 
 private const val MAX_TASK = 500
 
@@ -46,10 +49,12 @@ internal fun PromptField(
     val recording = mine && voice.recording
     // Words arrive later; append them to what the field holds by then.
     val latest by rememberUpdatedState(text)
+    val context = LocalContext.current
     OutlinedTextField(
         value = text,
         onValueChange = { onTextChange(it.take(MAX_TASK)) },
-        modifier = Modifier.fillMaxWidth(),
+        // Someone about to type a request should not then wait for the model to load.
+        modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) preloadModel(context) },
         label = { Text(label) },
         enabled = enabled,
         trailingIcon = {

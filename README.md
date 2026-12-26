@@ -36,10 +36,12 @@ The app guides you through setup; every step can be skipped and **Run setup agai
 ## Phone control
 
 1. Say what you want: type it, tap the mic, or tap an example (examples only fill the box). The assistant gesture and Quick Settings tile open this box over the app you are in.
-2. Tap **Start**. Nachtsprung works on the screen behind it. A small pill shows the step, elapsed time, what it is doing (the model's reasoning as it arrives), the last action and **Stop**. A pointer glides to where it is about to act and ripples where it taps. When it needs approval it says **Waiting for you** and offers **Allow**, **Skip** and **Stop**, with a ring where it would tap.
+2. Tap **Start**. Nachtsprung works on the screen behind it. Its cursor stays on screen with a thought bubble showing what it is doing: the model's reasoning as it arrives, the step it chose, the elapsed time and **Stop**. The cursor glides to where it is about to act and ripples where it taps. When it needs approval the bubble says **Your call** and offers **Allow**, **Skip** and **Stop**, with a ring where it would tap.
 3. **Recent tasks** shows results and steps, with **Try again** and per-step timings. History is kept in memory only and is gone when Android closes the app.
 
-Some requests need no model and happen at once: the flashlight, timers, alarms, opening an app or a Settings page, going home, showing notifications and taking a screenshot. Timers and alarms go to your clock app, which shows them so you can check. Only a whole request counts, so "open Clock and start the stopwatch" still goes to the model.
+Some requests need no model and happen at once: the flashlight, timers, alarms, opening an app or a Settings page, going home or back, scrolling, showing notifications and taking a screenshot. Timers and alarms go to your clock app, which shows them so you can check. Only a whole request counts, so "open Clock and start the stopwatch" still goes to the model.
+
+Requests that only name what to tap, such as "open WhatsApp and go to the chat with Mom" or "open Settings and tap Network and internet", also run without the model: Nachtsprung finds each name among the titles on screen, or with the app's own search, and taps it under the same safety rules. If the app opens on another screen, such as another chat, it goes back up with that screen's own arrow first; what is already open is left as it is. If it cannot find a name, the model takes over from there.
 
 Each step takes a screenshot, asks the model for exactly one action (tap, long press, double tap, drag, scroll, type, Enter, Back, Home, wait, answer or done), checks it and performs it. The prompt, output format and 0–1000 coordinates follow the official [Sico-GUI harness](https://github.com/microsoft/Sico/tree/main/evolution/model-evolver/sico-gui) the model was trained with.
 
@@ -47,7 +49,7 @@ Safety rules are fixed in code and do not depend on the model:
 
 - Purchases and payments are never tapped, and nothing is typed into password fields.
 - Password managers, authenticators and payment or banking apps on a built-in list are not operated. The list cannot be complete.
-- Sending, deleting, sharing, installing, calling, granting permissions, pressing Enter in unknown fields and tapping unlabeled controls ask for approval first.
+- Sending, deleting, sharing, installing, calling, granting permissions, pressing Enter in unknown fields and tapping unlabeled controls ask for approval first. A conversation in a list is judged by its name, so words in its message preview do not count.
 - A run stops when you tap **Stop**, when the screen turns off, after 25 steps, or when the model repeats the same step.
 - Results are not shown over the lock screen; they wait in the app.
 - If the screen changes while the model is thinking, the step is discarded.
@@ -64,7 +66,9 @@ On-screen text is untrusted and can try to steer the model. Do not leave a run u
 
 ## Current status and limitations
 
-Sico-GUI-4B reports 54% task success on the AndroidWorld benchmark with a GPU; expect it to get some tasks wrong. Inference runs on the CPU by default, using the phone's fast cores; **Use the GPU** (experimental, under Privacy and settings) tries the Adreno GPU through OpenCL and turns itself off if the app stops while using it. Each model step can take tens of seconds, and timings on the Galaxy Z Fold 8 have not been measured yet. Continuous listening is not implemented.
+Sico-GUI-4B reports 54% task success on the AndroidWorld benchmark with a GPU; expect it to get some tasks wrong. Inference runs on the CPU by default, using the phone's fast cores; **Use the GPU** (experimental, under Privacy and settings) tries the Adreno GPU through OpenCL and turns itself off if the app stops while using it. Each model step can take tens of seconds, and timings on the Galaxy Z Fold 8 have not been measured yet. The model starts loading when you focus the task box or open the assistant, and stays loaded for three minutes after a task, unless Android needs the memory. Continuous listening is not implemented.
+
+If the app stops unexpectedly, the home screen says why, from Android's own record, and **Copy report** gives the details. The report holds no task text, screen content or voice.
 
 Setup and the home screen let the user request Android's default assistant role. The system voice-interaction service and `ACTION_ASSIST` open the task box without automatically turning on the microphone or capturing the screen (the Picker edition opens the app). A Nachtsprung Quick Settings tile provides the same entry point. Samsung side-button/gesture behavior depends on system settings and requires device testing; the assistant role does not replace Accessibility permission.
 
