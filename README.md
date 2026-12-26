@@ -36,8 +36,10 @@ The app guides you through setup; every step can be skipped and **Run setup agai
 ## Phone control
 
 1. Say what you want: type it, tap the mic, or tap an example (examples only fill the box). The assistant gesture and Quick Settings tile open this box over the app you are in.
-2. Tap **Start**. Nachtsprung works on the screen behind it. A small pill shows the step (of 25), elapsed time, the last action and **Stop**. When it needs approval it says **Waiting for you** and offers **Allow**, **Skip** and **Stop**, with a ring where it would tap.
-3. **Recent tasks** shows results and steps, with **Try again**. History is kept in memory only and is gone when Android closes the app.
+2. Tap **Start**. Nachtsprung works on the screen behind it. A small pill shows the step, elapsed time, what it is doing (the model's reasoning as it arrives), the last action and **Stop**. A pointer glides to where it is about to act and ripples where it taps. When it needs approval it says **Waiting for you** and offers **Allow**, **Skip** and **Stop**, with a ring where it would tap.
+3. **Recent tasks** shows results and steps, with **Try again** and per-step timings. History is kept in memory only and is gone when Android closes the app.
+
+Some requests need no model and happen at once: the flashlight, timers, alarms, opening an app or a Settings page, going home, showing notifications and taking a screenshot. Only a whole request counts, so "open Clock and start the stopwatch" still goes to the model.
 
 Each step takes a screenshot, asks the model for exactly one action (tap, long press, double tap, drag, scroll, type, Enter, Back, Home, wait, answer or done), checks it and performs it. The prompt, output format and 0–1000 coordinates follow the official [Sico-GUI harness](https://github.com/microsoft/Sico/tree/main/evolution/model-evolver/sico-gui) the model was trained with.
 
@@ -54,7 +56,7 @@ On-screen text is untrusted and can try to steer the model. Do not leave a run u
 
 ## What works today
 
-- Phone control as above (Control edition), using Sico-GUI on the CPU.
+- Phone control as above (Control edition), using Sico-GUI on the CPU, or experimentally on the GPU.
 - Download Fluid Speech Pro ONNX files on demand, with resumable transfers and per-file size and SHA-256 verification.
 - Record an utterance by tapping to start and stop, then transcribe it on-device (up to 20 seconds).
 - Guided first-run setup, including Android's restricted-settings step.
@@ -62,7 +64,7 @@ On-screen text is untrusted and can try to steer the model. Do not leave a run u
 
 ## Current status and limitations
 
-Sico-GUI-4B reports 54% task success on the AndroidWorld benchmark with a GPU; expect it to get some tasks wrong. Inference uses llama.cpp's CPU backend, so each step can take tens of seconds on a phone, and performance on the Galaxy Z Fold 8 has not been measured yet. Continuous listening is not implemented.
+Sico-GUI-4B reports 54% task success on the AndroidWorld benchmark with a GPU; expect it to get some tasks wrong. Inference runs on the CPU by default, using the phone's fast cores; **Use the GPU** (experimental, under Privacy and settings) tries the Adreno GPU through OpenCL and turns itself off if the app stops while using it. Each model step can take tens of seconds, and timings on the Galaxy Z Fold 8 have not been measured yet. Continuous listening is not implemented.
 
 Setup and the home screen let the user request Android's default assistant role. The system voice-interaction service and `ACTION_ASSIST` open the task box without automatically turning on the microphone or capturing the screen (the Picker edition opens the app). A Nachtsprung Quick Settings tile provides the same entry point. Samsung side-button/gesture behavior depends on system settings and requires device testing; the assistant role does not replace Accessibility permission.
 
@@ -70,19 +72,19 @@ The assistant metadata declares both the session and recognition services requir
 
 The interface follows the system's light or dark theme and adapts to the current window: one column below 600 dp, two independently scrolling panes above it, with safe system-bar insets. Folding does not recreate the activity. The task, question and selected mode are kept in an in-memory ViewModel, not disk; only setup progress is saved. Screen analysis stops when the app leaves the foreground; a phone-control run lives in the Accessibility service and continues.
 
-Stop requests native cancellation during model/projector loading and at CPU evaluation/generation checkpoints. It is not a hard real-time interruption; an in-flight image operation can finish before the next checkpoint. Speech and vision inference are mutually exclusive to avoid competing for memory and CPU.
+Stop is shown as done at once; native work then stops at the next checkpoint, including between parts of the image encoder and during generation. Speech and vision inference are mutually exclusive to avoid competing for memory and CPU.
 
 ## Native implementation decision
 
 Keep Android UI, permissions, lifecycle, and task orchestration in Kotlin/Compose. Keep llama.cpp/mtmd inference in the existing optimized C++ JNI layer. A Rust wrapper would still call those libraries and add another FFI/build boundary without removing the model's dominant computation. This build therefore does not add Rust or claim a speedup from changing languages.
 
-Phone control keeps the model loaded for a whole run and saves the model state after the fixed system prompt, so each step only processes the task, history and new screenshot. In a Linux test with the 4B model, a second request took 5 seconds instead of 16 with identical output. Further changes (GPU offload, image size, thread count) should follow measurements on the device.
+Phone control keeps the model loaded for a whole run and saves the model state after the fixed system prompt, so each step only processes the task, history and new screenshot. The state is also kept in the app's cache (it holds no user data), so later tasks skip reading the instructions. Further changes (GPU offload, image size, thread count) should follow measurements on the device.
 
 ## Planned on-device stack
 
 - Vision and GUI actions: an experimental third-party Q4_K_M conversion of `microsoft/Sico-GUI-4B` from `ggufvault/Sico-GUI-4B-GGUF` at revision `3ba4332b335146c452d2997c4fd27ac116ef375a`, with its Q8_0 projector. The app pins both files by size and SHA-256 and downloads them only after the user taps Download. Inference uses llama.cpp `mtmd` at commit `26d4e0308aaf6f47f3e44d93fd4086f0692ee86a`. The arm64 Android build also includes llama.cpp's OpenCL (Adreno) backend.
 - Speech recognition: Fluid Speech Pro ONNX, using the `sherpa-onnx` Android runtime. The model is downloaded only after the user taps Download, from a pinned Hugging Face revision, with per-file size and SHA-256 verification. Its CC BY 4.0 license and attribution notice are downloaded alongside it.
-- Android inference: `llama.cpp` multimodal CPU backend, plus an optional OpenCL backend (`libggml-opencl.so`) that loads only if the phone provides `libOpenCL.so`. Its OpenCL headers and link-time ICD loader are fetched from pinned Khronos commits; the loader is not packaged. GPU performance has not been measured. Hexagon acceleration is not included.
+- Android inference: `llama.cpp` multimodal CPU backend, plus an optional OpenCL backend (`libnacht-opencl.so`) that loads only when **Use the GPU** is on. Its OpenCL headers and link-time ICD loader are fetched from pinned Khronos commits; the loader is not packaged. GPU performance has not been measured. Hexagon acceleration is not included.
 
 Model weights are not included in the repository or APK. The speech runtime AAR is fetched at build time from the pinned sherpa-onnx 2.0.4 GitHub release and checksum-verified. The llama.cpp source is fetched at build time from its pinned commit.
 

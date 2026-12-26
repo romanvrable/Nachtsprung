@@ -18,8 +18,6 @@ internal data class RunProgress(
         copy(lastAction = line.trim().replaceFirst(stepNumber, ""))
 
     companion object {
-        /** AgentRunner's step limit. */
-        const val MAX_STEPS = 25
         private val stepStatus = Regex("""Step (\d+): (.*)""")
         private val stepNumber = Regex("""^\d+\.\s*""")
     }

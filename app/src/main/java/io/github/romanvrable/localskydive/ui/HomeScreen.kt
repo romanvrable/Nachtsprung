@@ -22,16 +22,21 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.romanvrable.localskydive.R
@@ -41,6 +46,7 @@ import io.github.romanvrable.localskydive.agent.ScreenObservationRepository
 import io.github.romanvrable.localskydive.assistant.AssistantPreferencesViewModel
 import io.github.romanvrable.localskydive.assistant.AssistantSetup
 import io.github.romanvrable.localskydive.assistant.ModelKind
+import io.github.romanvrable.localskydive.vision.Acceleration
 import io.github.romanvrable.localskydive.vision.ScreenAnalysisMode
 
 internal class HomeActions(
@@ -138,6 +144,7 @@ internal fun HomeScreen(
         SectionCard(stringResource(R.string.shortcuts_title)) { ShortcutSettings(assistant) }
         SectionCard(stringResource(R.string.settings_title)) {
             Text(stringResource(if (controlEdition) R.string.privacy_control else R.string.privacy_picker))
+            GpuSetting()
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (controlEdition) {
                     OutlinedButton(onClick = actions.openAccessibility) {
@@ -165,6 +172,31 @@ internal fun HomeScreen(
                 side()
             }
         }
+    }
+}
+
+/** The experimental GPU switch; a crash while using it turns it off. */
+@Composable
+private fun GpuSetting() {
+    val context = LocalContext.current
+    var useGpu by remember { mutableStateOf(Acceleration.useGpu(context)) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(stringResource(R.string.gpu_title), style = MaterialTheme.typography.titleSmall)
+            Text(
+                stringResource(
+                    if (Acceleration.turnedOffAfterCrash(context)) R.string.gpu_crashed else R.string.gpu_help,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Switch(
+            checked = useGpu,
+            onCheckedChange = {
+                useGpu = it
+                Acceleration.setGpu(context, it)
+            },
+        )
     }
 }
 

@@ -10,9 +10,22 @@ internal class SicoRequest(
     val maxTokens: Int,
 )
 
+/** Progress of one request, called on the inference thread while it runs. */
+internal interface SicoProgress {
+    fun onImageRead(millis: Long, tokens: Int)
+
+    /** The reply so far. */
+    fun onReply(text: String)
+
+    fun onFinished(promptMillis: Long, replyMillis: Long, tokens: Int)
+}
+
 /** A loaded model that can answer several requests. */
-internal fun interface SicoSession {
-    fun generate(image: ByteArray, request: SicoRequest): String
+internal interface SicoSession {
+    /** "CPU", or "GPU" and its name. */
+    val device: String
+
+    fun generate(image: ByteArray, request: SicoRequest, progress: SicoProgress? = null): String
 }
 
 internal object SicoVisionEngine {
@@ -28,32 +41,50 @@ internal object SicoVisionEngine {
         modelPath: String,
         projectorPath: String,
         backendDirectory: String,
+        options: EngineOptions = EngineOptions(),
         onModelLoaded: suspend () -> Unit = {},
         block: suspend (SicoSession) -> T,
-    ): T = sessions.run(
-        begin = {
-            if (!libraryLoaded) {
-                System.loadLibrary("localskydive_inference")
-                libraryLoaded = true
-            }
-            nativeBegin(requestId)
-        },
-        load = { nativeLoad(modelPath, projectorPath, backendDirectory) },
-        infer = {
-            block { image, request ->
-                nativeGenerate(
-                    image,
-                    request.systemPrompt,
-                    request.textBeforeImage,
-                    request.textAfterImage,
-                    request.thinking,
-                    request.maxTokens,
+    ): T {
+        var loadedOn = ""
+        return sessions.run(
+            begin = {
+                if (!libraryLoaded) {
+                    System.loadLibrary("localskydive_inference")
+                    libraryLoaded = true
+                }
+                nativeBegin(requestId)
+            },
+            load = {
+                loadedOn = nativeLoad(
+                    modelPath, projectorPath, backendDirectory,
+                    options.threads, options.imageTokens, options.useGpu, options.stateCache,
                 )
-            }
-        },
-        release = ::nativeUnload,
-        onModelLoaded = onModelLoaded,
-    )
+            },
+            infer = {
+                block(
+                    object : SicoSession {
+                        override val device = loadedOn
+
+                        override fun generate(image: ByteArray, request: SicoRequest, progress: SicoProgress?) =
+                            nativeGenerate(
+                                image,
+                                request.systemPrompt,
+                                request.textBeforeImage,
+                                request.textAfterImage,
+                                request.thinking,
+                                request.maxTokens,
+                                progress,
+                            )
+                    },
+                )
+            },
+            release = ::nativeUnload,
+            onModelLoaded = onModelLoaded,
+        )
+    }
+
+    /** The CPU features llama.cpp uses on this device, for timing reports. */
+    fun systemInfo(): String = if (libraryLoaded) nativeSystemInfo() else ""
 
     /** One display-only screen question. */
     suspend fun analyze(
@@ -64,8 +95,11 @@ internal object SicoVisionEngine {
         image: ByteArray,
         task: String,
         accessibilityLabels: String,
+        options: EngineOptions = EngineOptions(),
         onModelLoaded: suspend () -> Unit,
-    ): String = withModel(requestId, modelPath, projectorPath, backendDirectory, onModelLoaded) {
+    ): String = withModel(
+        requestId, modelPath, projectorPath, backendDirectory, options, onModelLoaded,
+    ) {
         val labels = if (accessibilityLabels.isEmpty()) {
             ""
         } else {
@@ -93,7 +127,13 @@ internal object SicoVisionEngine {
         modelPath: String,
         projectorPath: String,
         backendDirectory: String,
-    )
+        threads: Int,
+        imageTokens: Int,
+        useGpu: Boolean,
+        stateCache: String,
+    ): String
+
+    private external fun nativeSystemInfo(): String
 
     private external fun nativeGenerate(
         image: ByteArray,
@@ -102,6 +142,7 @@ internal object SicoVisionEngine {
         textAfterImage: String,
         thinking: Boolean,
         maxTokens: Int,
+        progress: SicoProgress?,
     ): String
 
     private external fun nativeUnload()

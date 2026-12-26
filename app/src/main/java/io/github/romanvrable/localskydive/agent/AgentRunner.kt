@@ -5,14 +5,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.ensureActive
 
 /** A rectangle of the screen, in its pixels. */
-internal data class ScreenArea(val left: Int, val top: Int, val right: Int, val bottom: Int) {
-    fun union(other: ScreenArea) = ScreenArea(
-        minOf(left, other.left),
-        minOf(top, other.top),
-        maxOf(right, other.right),
-        maxOf(bottom, other.bottom),
-    )
-}
+internal data class ScreenArea(val left: Int, val top: Int, val right: Int, val bottom: Int)
 
 internal class ScreenCapture(
     val jpeg: ByteArray,
@@ -23,8 +16,8 @@ internal class ScreenCapture(
     val visiblePackages: Set<String>,
     /** Grayscale thumbnail [THUMBNAIL_WIDTH] pixels wide, to notice what changed. */
     val thumbnail: ByteArray,
-    /** Where our own run panel was in the picture; comparisons leave it out. */
-    val covered: ScreenArea? = null,
+    /** Where our own panel and pointer are in the picture; comparisons leave them out. */
+    val covered: List<ScreenArea> = emptyList(),
 ) {
     private val rows get() = thumbnail.size / THUMBNAIL_WIDTH
 
@@ -76,13 +69,14 @@ internal class ScreenCapture(
 
     /** Whether a thumbnail cell, or one next to it that downscaling blends in, is covered. */
     private fun covers(column: Int, row: Int): Boolean {
-        val area = covered ?: return false
         val cellWidth = width / THUMBNAIL_WIDTH
         val cellHeight = height / rows
         val x = column * width / THUMBNAIL_WIDTH
         val y = row * height / rows
-        return x + 2 * cellWidth > area.left && x - cellWidth < area.right &&
-            y + 2 * cellHeight > area.top && y - cellHeight < area.bottom
+        return covered.any { area ->
+            x + 2 * cellWidth > area.left && x - cellWidth < area.right &&
+                y + 2 * cellHeight > area.top && y - cellHeight < area.bottom
+        }
     }
 
     companion object {
@@ -120,6 +114,8 @@ internal sealed interface AgentOutcome {
 
     data class Answer(override val message: String) : AgentOutcome
     data class Completed(override val message: String) : AgentOutcome
+    /** Carried out without the model, so there is nothing to double-check. */
+    data class Done(override val message: String) : AgentOutcome
     data class Infeasible(override val message: String) : AgentOutcome
     data class Stopped(override val message: String) : AgentOutcome
 }
@@ -163,7 +159,7 @@ internal class AgentRunner(
                     unchanged = 0
                 }
             }
-            onStatus("Step $step: thinking…")
+            onStatus("Step $step: reading the screen…")
             val reply = try {
                 SicoProtocol.parseReply(model(SicoProtocol.userPrompt(task, history), screen.jpeg))
             } catch (error: IllegalArgumentException) {

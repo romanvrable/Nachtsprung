@@ -204,7 +204,7 @@ class AgentRunnerTest {
                     index % ScreenCapture.THUMBNAIL_WIDTH >= 60
                 if (inside) 200.toByte() else 0
             },
-            covered,
+            listOfNotNull(covered),
         )
         val before = picture(IntRange.EMPTY)
 

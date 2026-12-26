@@ -112,11 +112,8 @@ internal fun TaskComposer(
 internal fun RunningTask(run: AgentRunState, onStop: () -> Unit) {
     val progress = run.steps.fold(RunProgress().status(run.status)) { all, line -> all.stepLine(line) }
     if (progress.step > 0) {
-        Text(stringResource(R.string.hud_step, progress.step, RunProgress.MAX_STEPS))
-        LinearProgressIndicator(
-            progress = { progress.step.toFloat() / RunProgress.MAX_STEPS },
-            modifier = Modifier.fillMaxWidth(),
-        )
+        Text(stringResource(R.string.hud_step_short, progress.step))
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
     }
     Text(progress.activity, style = MaterialTheme.typography.bodyLarge)
     run.steps.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }

@@ -23,6 +23,15 @@ internal object SicoProtocol {
         return "Task:\n$task\n\nHistory:\n${numbered.joinToString("\n")}".trim()
     }
 
+    /** For showing a reply as it arrives: the step it chose, else the end of its reasoning. */
+    fun preview(reply: String): String {
+        val summary = reply.substringAfter("<summary>", "").substringBefore("</summary>").trim()
+        if (summary.isNotEmpty()) return summary
+        val reasoning = reply.substringBefore("</think>").replace("<think>", "")
+            .replace(Regex("""\s+"""), " ").trim()
+        return if (reasoning.length > 90) "…" + reasoning.takeLast(90) else reasoning
+    }
+
     /** Plain text for the reply to a screen question: the answer, or the step it proposes. */
     fun readableReply(reply: String): String {
         val text = reply.substringAfterLast("</think>").replace(answerTags, "").trim()

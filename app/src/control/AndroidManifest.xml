@@ -6,6 +6,8 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
     </queries>
+    <!-- For "set a timer" and "set an alarm", carried out by the Clock app without the model. -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <application>
         <service
             android:name=".accessibility.PhoneAccessibilityService"

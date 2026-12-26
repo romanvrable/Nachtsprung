@@ -9,10 +9,13 @@ import androidx.lifecycle.lifecycleScope
 import io.github.romanvrable.localskydive.R
 import io.github.romanvrable.localskydive.agent.ScreenObservation
 import io.github.romanvrable.localskydive.agent.SicoProtocol
+import io.github.romanvrable.localskydive.vision.Acceleration
+import io.github.romanvrable.localskydive.vision.EngineOptions
 import io.github.romanvrable.localskydive.vision.ScreenAnalysisMode
 import io.github.romanvrable.localskydive.vision.SicoVisionEngine
 import io.github.romanvrable.localskydive.vision.SicoVisionModel
 import io.github.romanvrable.localskydive.vision.SicoVisionModelStore
+import io.github.romanvrable.localskydive.vision.stateCache
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -68,17 +71,21 @@ internal class ScreenQuestion(private val activity: ComponentActivity) {
                     .joinToString(" | ")
                     .take(4000)
                 val image = withContext(Dispatchers.Default) { encode(observation.screenshot) }
-                val reply = SicoVisionEngine.analyze(
-                    requestId = id,
-                    modelPath = models.modelPath(SicoVisionModel.modelFileName),
-                    projectorPath = models.modelPath(SicoVisionModel.projectorFileName),
-                    backendDirectory = activity.applicationInfo.nativeLibraryDir,
-                    image = image,
-                    task = prompt,
-                    accessibilityLabels = labels,
-                ) {
-                    withContext(Dispatchers.Main) {
-                        status = activity.getString(R.string.ask_thinking)
+                val gpu = Acceleration.useGpu(activity)
+                val reply = Acceleration.guard(activity, gpu) {
+                    SicoVisionEngine.analyze(
+                        requestId = id,
+                        modelPath = models.modelPath(SicoVisionModel.modelFileName),
+                        projectorPath = models.modelPath(SicoVisionModel.projectorFileName),
+                        backendDirectory = activity.applicationInfo.nativeLibraryDir,
+                        image = image,
+                        task = prompt,
+                        accessibilityLabels = labels,
+                        options = EngineOptions(useGpu = gpu, stateCache = stateCache(activity)),
+                    ) {
+                        withContext(Dispatchers.Main) {
+                            status = activity.getString(R.string.ask_thinking)
+                        }
                     }
                 }
                 result = SicoProtocol.readableReply(reply)

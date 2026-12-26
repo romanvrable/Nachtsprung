@@ -37,6 +37,7 @@ internal class AgentOverlay(
     private var attached = false
     private var removed = false
     private var markers = emptyList<View>()
+    private val cursor = CursorOverlay(service)
     private var mode = Mode.RUNNING
     private var progress = RunProgress()
     private var startedAt = 0L
@@ -99,10 +100,12 @@ internal class AgentOverlay(
     ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL }
 
     fun startRun(description: String) {
+        detach()
+        cursor.clear()
         progress = RunProgress()
         startedAt = SystemClock.elapsedRealtime()
         task.text = description
-        clock.removeCallbacks(tick)
+        clock.removeCallbacksAndMessages(null)
         clock.postDelayed(tick, 1_000)
     }
 
@@ -112,29 +115,40 @@ internal class AgentOverlay(
         show(Mode.RUNNING, runningDetail(), R.string.agent_stop, onStop)
     }
 
+    /** What the current step is doing right now, such as the model's reasoning so far. */
+    fun showActivity(activity: String) {
+        progress = progress.copy(activity = activity)
+        if (mode == Mode.RUNNING) message.text = runningDetail()
+    }
+
     fun noteStep(line: String) {
         progress = progress.stepLine(line)
         if (mode == Mode.RUNNING) message.text = runningDetail()
     }
 
-    fun showResult(result: String) {
+    fun showResult(result: String, closeAfterMillis: Long? = null) {
         // A finished task must not keep an unattended phone awake and unlocked.
         keepScreenOn(false)
-        clock.removeCallbacks(tick)
+        clock.removeCallbacksAndMessages(null)
         removeMarkers()
+        clock.postDelayed({ cursor.clear() }, 1_500)
         val text = if (service.isLockedOrOff()) service.getString(R.string.agent_result_in_app) else result
         show(Mode.FINISHED, text, R.string.agent_close, ::detach)
+        closeAfterMillis?.let { clock.postDelayed(::detach, it) }
     }
 
     /** Accessibility overlays also show over the lock screen, so results do not stay up there. */
     fun concealResult() {
+        cursor.clear()
         if (attached && mode == Mode.FINISHED) {
             show(Mode.FINISHED, service.getString(R.string.agent_result_in_app), R.string.agent_close, ::detach)
         }
     }
 
-    /** Where the panel is on screen, or null while it is off screen. */
-    fun area(): ScreenArea? {
+    /** Where the panel and pointer are on screen, leaving out anything not shown. */
+    fun areas(): List<ScreenArea> = listOfNotNull(panelArea(), cursor.area())
+
+    private fun panelArea(): ScreenArea? {
         if (!attached) return null
         val at = IntArray(2)
         panel.getLocationOnScreen(at)
@@ -148,6 +162,7 @@ internal class AgentOverlay(
         place(if (marks.any { it.second < screenHeight * 0.4f }) Gravity.BOTTOM else Gravity.TOP)
         showMarkers(marks)
         val approval = try {
+            marks.firstOrNull()?.let { (x, y) -> cursor.moveTo(x, y) }
             suspendCancellableCoroutine { continuation ->
                 val shownAt = SystemClock.uptimeMillis()
                 fun answer(value: Approval) {
@@ -172,33 +187,42 @@ internal class AgentOverlay(
         return approval
     }
 
-    /** Briefly shows where a gesture is about to go. */
-    suspend fun pointAt(points: List<Pair<Float, Float>>) {
-        showMarkers(points)
-        try {
-            delay(600)
-        } finally {
-            removeMarkers()
-        }
+    /** Moves the pointer to where a gesture is about to go. */
+    suspend fun pointAt(x: Float, y: Float) {
+        cursor.moveTo(x, y)
+        delay(150)
     }
 
-    /** Takes the panel off screen so it is neither captured nor touched by [block]. */
-    suspend fun <T> hidden(block: suspend () -> T): T {
+    /** The pointer ripples where the agent taps. */
+    fun tapped(times: Int = 1) = cursor.tap(times)
+
+    /** The pointer moves along while a swipe runs. */
+    fun swiping(from: Pair<Float, Float>, to: Pair<Float, Float>, millis: Long) =
+        cursor.follow(from.first, from.second, to.first, to.second, millis)
+
+    /**
+     * Takes the panel off screen so it is neither captured nor touched by [block]. The pointer lets
+     * touches through, so it only has to go for captures.
+     */
+    suspend fun <T> hidden(keepCursor: Boolean = false, block: suspend () -> T): T {
         val wasAttached = attached
         detach()
+        cursor.hidden = !keepCursor
         return try {
             // Give the compositor a few frames before a screenshot or gesture.
             delay(150)
             block()
         } finally {
+            cursor.hidden = false
             if (wasAttached) attach()
         }
     }
 
     fun remove() {
-        clock.removeCallbacks(tick)
+        clock.removeCallbacksAndMessages(null)
         removeMarkers()
         detach()
+        cursor.remove()
         removed = true
     }
 
@@ -207,7 +231,7 @@ internal class AgentOverlay(
 
     private fun updateHeader() {
         val step = if (progress.step > 0) {
-            service.getString(R.string.hud_step_short, progress.step, RunProgress.MAX_STEPS)
+            service.getString(R.string.hud_step_short, progress.step)
         } else {
             null
         }

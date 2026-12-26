@@ -82,7 +82,7 @@
         <item>Show my Wi-Fi settings</item>
     </string-array>
     <string name="task_start">Start</string>
-    <string name="task_help">Takes it one step at a time, shows Stop throughout and asks before risky steps.</string>
+    <string name="task_help">Flashlight, timers, alarms and opening apps happen at once. Other tasks go one step at a time, with Stop on screen, asking before risky steps.</string>
     <string name="running_title">Working on it</string>
     <string name="control_off">Phone control is off</string>
     <string name="control_not_connected">Phone control is not connected. Turn it off and on again in Accessibility settings.</string>
@@ -93,8 +93,7 @@
     <string name="history_hide_steps">Hide steps</string>
     <string name="history_clear">Clear history</string>
     <string name="history_memory_only">Kept only until the app is closed by Android; never saved to storage.</string>
-    <string name="hud_step">Step %1$d of %2$d</string>
-    <string name="hud_step_short">Step %1$d/%2$d</string>
+    <string name="hud_step_short">Step %1$d</string>
     <string name="hud_elapsed">%1$d s</string>
     <string name="hud_waiting">Waiting for you</string>
     <string name="hud_finished">Finished</string>
@@ -134,6 +133,9 @@
     <string name="tile_add">Add Quick Settings tile</string>
     <string name="tile_manual">You can also add the Nachtsprung tile when editing Quick Settings.</string>
     <string name="settings_title">Privacy and settings</string>
+    <string name="gpu_title">Use the GPU (experimental)</string>
+    <string name="gpu_help">May make each step much faster. If the app closes while using it, this turns itself off. Step timings are under Show steps.</string>
+    <string name="gpu_crashed">Turned off because the app stopped while using the GPU.</string>
     <string name="privacy_control">Screens, voice and tasks stay on this phone and are not saved. Phone control acts only during a task you started; screen questions never act.</string>
     <string name="privacy_picker">This edition reads only the screenshot you choose. It cannot operate your phone, and has no Accessibility service or floating button.</string>
 </resources>

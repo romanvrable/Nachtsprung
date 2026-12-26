@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -19,6 +21,7 @@ namespace {
 
 std::mutex engine_mutex;
 std::mutex request_mutex;
+bool gpu_loaded = false;
 llama_model * model = nullptr;
 llama_context * context = nullptr;
 mtmd_context * vision_context = nullptr;
@@ -29,6 +32,16 @@ std::atomic<bool> cancelled{false};
 
 bool should_abort(void *) {
     return cancelled.load();
+}
+
+// Lets Stop interrupt the image encoder between parts of its graph. The partial result is
+// thrown away by the cancellation check that follows.
+bool vision_checkpoint(ggml_tensor *, bool ask, void *) {
+    static std::atomic<uint32_t> nodes{0};
+    if (ask) {
+        return nodes++ % 64 == 0;
+    }
+    return !cancelled.load();
 }
 
 bool continue_loading(float, void *) {
@@ -42,10 +55,49 @@ void check_cancelled() {
 }
 
 // State after the fixed system turn. The hybrid model cannot rewind its recurrent memory,
-// so this is saved once and restored for every following request.
+// so this is saved once and restored for every following request, and kept on disk so that the
+// next task does not read the same instructions again. It holds no user data.
 std::string cached_system_turn;
 std::vector<uint8_t> cached_state;
 llama_pos cached_positions = 0;
+std::string state_prefix;
+
+std::string state_file(const std::string & system_turn) {
+    uint64_t hash = 14695981039346656037ull;
+    for (const char c : system_turn) {
+        hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+    }
+    return state_prefix + std::to_string(hash) + ".state";
+}
+
+bool read_state(const std::string & path, std::vector<uint8_t> & state, llama_pos & positions) {
+    std::ifstream file(path, std::ios::binary);
+    llama_pos stored = 0;
+    uint64_t size = 0;
+    if (!file.read(reinterpret_cast<char *>(&stored), sizeof(stored)) ||
+        !file.read(reinterpret_cast<char *>(&size), sizeof(size)) || size == 0 || size > (1ull << 30)) {
+        return false;
+    }
+    state.resize(size);
+    if (!file.read(reinterpret_cast<char *>(state.data()), static_cast<std::streamsize>(size))) {
+        return false;
+    }
+    positions = stored;
+    return true;
+}
+
+void write_state(const std::string & path, const std::vector<uint8_t> & state, llama_pos positions) {
+    const std::string partial = path + ".part";
+    const uint64_t size = state.size();
+    std::ofstream file(partial, std::ios::binary | std::ios::trunc);
+    file.write(reinterpret_cast<const char *>(&positions), sizeof(positions));
+    file.write(reinterpret_cast<const char *>(&size), sizeof(size));
+    file.write(reinterpret_cast<const char *>(state.data()), static_cast<std::streamsize>(size));
+    file.close();
+    if (!file || std::rename(partial.c_str(), path.c_str()) != 0) {
+        std::remove(partial.c_str());
+    }
+}
 
 void release_model() {
     cached_system_turn.clear();
@@ -183,7 +235,74 @@ std::string format_prompt(const std::string & system_text, const std::string & u
     return common_chat_templates_apply(chat_templates.get(), inputs).prompt.str();
 }
 
-llama_pos evaluate(const std::string & text, const mtmd_bitmap * bitmap, llama_pos n_past, bool logits_last) {
+// Reports progress to the app's SicoProgress listener, if there is one.
+class Progress {
+public:
+    Progress(JNIEnv * env, jobject listener) : env(env), listener(listener) {
+        if (!listener) {
+            return;
+        }
+        jclass type = env->GetObjectClass(listener);
+        image_read = env->GetMethodID(type, "onImageRead", "(JI)V");
+        reply = env->GetMethodID(type, "onReply", "(Ljava/lang/String;)V");
+        finished = env->GetMethodID(type, "onFinished", "(JJI)V");
+        check();
+    }
+
+    void on_image_read(int64_t millis, size_t tokens) {
+        image_millis_total += millis;
+        if (listener) {
+            env->CallVoidMethod(listener, image_read, static_cast<jlong>(millis), static_cast<jint>(tokens));
+            check();
+        }
+    }
+
+    int64_t image_millis() const {
+        return image_millis_total;
+    }
+
+    void on_reply(const std::string & text) {
+        if (listener) {
+            jstring value = to_java(env, text);
+            env->CallVoidMethod(listener, reply, value);
+            env->DeleteLocalRef(value);
+            check();
+        }
+    }
+
+    void on_finished(int64_t prompt_millis, int64_t reply_millis, int tokens) {
+        if (listener) {
+            env->CallVoidMethod(
+                listener, finished,
+                static_cast<jlong>(prompt_millis), static_cast<jlong>(reply_millis), static_cast<jint>(tokens)
+            );
+            check();
+        }
+    }
+
+private:
+    void check() {
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            throw std::runtime_error("Could not report Sico progress");
+        }
+    }
+
+    JNIEnv * env;
+    jobject listener;
+    jmethodID image_read = nullptr;
+    jmethodID reply = nullptr;
+    jmethodID finished = nullptr;
+    int64_t image_millis_total = 0;
+};
+
+llama_pos evaluate(
+    const std::string & text,
+    const mtmd_bitmap * bitmap,
+    llama_pos n_past,
+    bool logits_last,
+    Progress * progress
+) {
     std::unique_ptr<mtmd_input_chunks, decltype(&mtmd_input_chunks_free)> chunks(
         mtmd_input_chunks_init(),
         mtmd_input_chunks_free
@@ -196,12 +315,36 @@ llama_pos evaluate(const std::string & text, const mtmd_bitmap * bitmap, llama_p
     if (mtmd_tokenize(vision_context, chunks.get(), &input_text, bitmaps, bitmap ? 1 : 0) != 0) {
         throw std::runtime_error("Could not prepare the screenshot for Sico inference");
     }
-    check_cancelled();
-    if (mtmd_helper_eval_chunks(
-            vision_context, context, chunks.get(), n_past, 0, 1024, logits_last, &n_past
-        ) != 0) {
+    const size_t count = mtmd_input_chunks_size(chunks.get());
+    for (size_t i = 0; i < count; ++i) {
         check_cancelled();
-        throw std::runtime_error("Sico could not process the captured screen");
+        const mtmd_input_chunk * chunk = mtmd_input_chunks_get(chunks.get(), i);
+        int failed = 0;
+        if (mtmd_input_chunk_get_type(chunk) == MTMD_INPUT_CHUNK_TYPE_IMAGE) {
+            const int64_t started = ggml_time_ms();
+            mtmd::batch_ptr batch(mtmd_batch_init(vision_context));
+            failed = mtmd_batch_add_chunk(batch.get(), chunk);
+            if (!failed) {
+                failed = mtmd_batch_encode(batch.get());
+            }
+            check_cancelled();
+            if (!failed) {
+                if (progress) {
+                    progress->on_image_read(ggml_time_ms() - started, mtmd_input_chunk_get_n_tokens(chunk));
+                }
+                failed = mtmd_helper_decode_batch_chunk(
+                    vision_context, context, chunk, batch.get(), n_past, 0, 1024, &n_past, nullptr, nullptr
+                );
+            }
+        } else {
+            failed = mtmd_helper_eval_chunk_single(
+                vision_context, context, chunk, n_past, 0, 1024, logits_last && i + 1 == count, &n_past
+            );
+        }
+        if (failed) {
+            check_cancelled();
+            throw std::runtime_error("Sico could not process the captured screen");
+        }
     }
     check_cancelled();
     return n_past;
@@ -211,6 +354,12 @@ llama_pos evaluate(const std::string & text, const mtmd_bitmap * bitmap, llama_p
 llama_pos restore_system_turn(const std::string & system_turn) {
     llama_memory_t memory = llama_get_memory(context);
     llama_memory_clear(memory, true);
+    if (system_turn != cached_system_turn && !state_prefix.empty()) {
+        cached_system_turn.clear();
+        if (read_state(state_file(system_turn), cached_state, cached_positions)) {
+            cached_system_turn = system_turn;
+        }
+    }
     if (system_turn == cached_system_turn && !cached_state.empty() &&
         llama_state_seq_set_data(context, cached_state.data(), cached_state.size(), 0) > 0
     ) {
@@ -218,13 +367,16 @@ llama_pos restore_system_turn(const std::string & system_turn) {
     }
     cached_system_turn.clear();
     llama_memory_clear(memory, true);
-    const llama_pos n_past = evaluate(system_turn, nullptr, 0, false);
+    const llama_pos n_past = evaluate(system_turn, nullptr, 0, false, nullptr);
     cached_state.resize(llama_state_seq_get_size(context, 0));
     if (llama_state_seq_get_data(context, cached_state.data(), cached_state.size(), 0) ==
         cached_state.size()
     ) {
         cached_system_turn = system_turn;
         cached_positions = n_past;
+        if (!state_prefix.empty()) {
+            write_state(state_file(system_turn), cached_state, n_past);
+        }
     } else {
         cached_state.clear();
     }
@@ -260,31 +412,48 @@ Java_io_github_romanvrable_localskydive_vision_SicoVisionEngine_nativeCancel(
 }
 
 extern "C"
-JNIEXPORT void JNICALL
+JNIEXPORT jstring JNICALL
 Java_io_github_romanvrable_localskydive_vision_SicoVisionEngine_nativeLoad(
     JNIEnv * env,
     jobject,
     jstring model_path,
     jstring projector_path,
-    jstring backend_directory
+    jstring backend_directory,
+    jint threads,
+    jint image_tokens,
+    jboolean use_gpu,
+    jstring state_cache
 ) {
     std::lock_guard<std::mutex> lock(engine_mutex);
     release_model();
     try {
         check_cancelled();
+        const std::string backend_path = from_java(env, backend_directory);
         if (!backend_initialized) {
             // mtmd's default logger prints the full task and screen labels to stderr.
             mtmd_helper_log_set([](ggml_log_level, const char *, void *) {}, nullptr);
-            const std::string backend_path = from_java(env, backend_directory);
             ggml_backend_load_all_from_path(backend_path.c_str());
             llama_backend_init();
             backend_initialized = true;
         }
+        // Not named like a ggml backend, so it is only loaded, and can only crash, when asked for.
+        if (use_gpu && !gpu_loaded) {
+            gpu_loaded = ggml_backend_load((backend_path + "/libnacht-opencl.so").c_str()) != nullptr;
+        }
+        ggml_backend_dev_t gpu = use_gpu ? ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU) : nullptr;
+        state_prefix = from_java(env, state_cache);
+        if (gpu && !state_prefix.empty()) {
+            state_prefix += "gpu-";
+        }
 
         const std::string model_file = from_java(env, model_path);
         const std::string projector_file = from_java(env, projector_path);
+        static ggml_backend_dev_t devices[2];
+        devices[0] = gpu;
         llama_model_params model_params = llama_model_default_params();
-        model_params.n_gpu_layers = 0;
+        // An empty device list keeps everything on the CPU.
+        model_params.devices = devices;
+        model_params.n_gpu_layers = gpu ? 999 : 0;
         model_params.progress_callback = continue_loading;
         model = llama_model_load_from_file(model_file.c_str(), model_params);
         check_cancelled();
@@ -297,8 +466,10 @@ Java_io_github_romanvrable_localskydive_vision_SicoVisionEngine_nativeLoad(
         context_params.n_ctx = 8192;
         context_params.n_batch = 1024;
         context_params.n_ubatch = 1024;
-        context_params.n_threads = 4;
-        context_params.n_threads_batch = 4;
+        context_params.n_threads = threads;
+        context_params.n_threads_batch = threads;
+        context_params.offload_kqv = gpu != nullptr;
+        context_params.op_offload = gpu != nullptr;
         context_params.abort_callback = should_abort;
         context = llama_init_from_model(model, context_params);
         check_cancelled();
@@ -307,10 +478,11 @@ Java_io_github_romanvrable_localskydive_vision_SicoVisionEngine_nativeLoad(
         }
 
         mtmd_context_params vision_params = mtmd_context_params_default();
-        vision_params.use_gpu = false;
-        vision_params.n_threads = 4;
+        vision_params.use_gpu = gpu != nullptr;
+        vision_params.n_threads = threads;
         vision_params.warmup = false;
-        vision_params.image_max_tokens = 1024;
+        vision_params.image_max_tokens = image_tokens;
+        vision_params.cb_eval = vision_checkpoint;
         vision_params.progress_callback = continue_loading;
         vision_context = mtmd_init_from_file(
             projector_file.c_str(),
@@ -326,10 +498,21 @@ Java_io_github_romanvrable_localskydive_vision_SicoVisionEngine_nativeLoad(
         if (!chat_templates) {
             throw std::runtime_error("Could not initialize the Sico chat template");
         }
+        return to_java(env, gpu ? std::string("GPU ") + ggml_backend_dev_description(gpu) : "CPU");
     } catch (const std::exception & error) {
         release_model();
         throw_java(env, error.what());
+        return nullptr;
     }
+}
+
+extern "C"
+JNIEXPORT jstring JNICALL
+Java_io_github_romanvrable_localskydive_vision_SicoVisionEngine_nativeSystemInfo(
+    JNIEnv * env,
+    jobject
+) {
+    return to_java(env, llama_print_system_info());
 }
 
 extern "C"
@@ -342,11 +525,13 @@ Java_io_github_romanvrable_localskydive_vision_SicoVisionEngine_nativeGenerate(
     jstring text_before_image,
     jstring text_after_image,
     jboolean thinking,
-    jint max_tokens
+    jint max_tokens,
+    jobject listener
 ) {
     std::lock_guard<std::mutex> lock(engine_mutex);
     try {
         check_cancelled();
+        Progress progress(env, listener);
         if (!model || !context || !vision_context || !chat_templates) {
             throw std::runtime_error("Load the Sico vision model before analyzing a screen");
         }
@@ -393,6 +578,7 @@ Java_io_github_romanvrable_localskydive_vision_SicoVisionEngine_nativeGenerate(
             thinking == JNI_TRUE
         );
         const size_t user_turn = prompt.rfind("<|im_start|>user");
+        const int64_t prompt_started = ggml_time_ms();
         llama_pos n_past = 0;
         std::string rest = prompt;
         if (user_turn != std::string::npos && user_turn > 0) {
@@ -401,7 +587,8 @@ Java_io_github_romanvrable_localskydive_vision_SicoVisionEngine_nativeGenerate(
         } else {
             llama_memory_clear(llama_get_memory(context), true);
         }
-        n_past = evaluate(rest, bitmap.get(), n_past, true);
+        n_past = evaluate(rest, bitmap.get(), n_past, true, &progress);
+        const int64_t reply_started = ggml_time_ms();
 
         std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler(
             llama_sampler_init_greedy(),
@@ -421,6 +608,7 @@ Java_io_github_romanvrable_localskydive_vision_SicoVisionEngine_nativeGenerate(
         std::string response;
         response.reserve(2048);
         std::vector<char> piece(256);
+        int generated = 0;
         for (int i = 0; i < std::clamp(static_cast<int>(max_tokens), 1, 4096); ++i) {
             check_cancelled();
             llama_token token = llama_sampler_sample(sampler.get(), context, -1);
@@ -463,11 +651,17 @@ Java_io_github_romanvrable_localskydive_vision_SicoVisionEngine_nativeGenerate(
                 check_cancelled();
                 throw std::runtime_error("Sico stopped while generating its response");
             }
+            if (++generated % 4 == 0) {
+                progress.on_reply(response);
+            }
         }
         check_cancelled();
         if (response.empty()) {
             throw std::runtime_error("Sico returned an empty response");
         }
+        progress.on_finished(
+            reply_started - prompt_started - progress.image_millis(), ggml_time_ms() - reply_started, generated
+        );
         return to_java(env, response);
     } catch (const std::exception & error) {
         throw_java(env, error.what());

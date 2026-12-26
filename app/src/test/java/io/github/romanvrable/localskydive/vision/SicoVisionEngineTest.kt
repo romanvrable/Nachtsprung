@@ -3,6 +3,7 @@ package io.github.romanvrable.localskydive.vision
 import io.github.romanvrable.localskydive.agent.AgentAction
 import io.github.romanvrable.localskydive.agent.SicoProtocol
 import java.io.File
+import java.nio.file.Files
 import java.util.Base64
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -67,5 +68,31 @@ class SicoVisionEngineTest {
             replies[0],
             action is AgentAction.Click && action.point.x in 125..875 && action.point.y in 312..688,
         )
+    }
+
+    @Test
+    fun laterSessionsReuseTheSavedInstructions() = runBlocking {
+        val cache = Files.createTempDirectory("sico-state").toFile()
+        val request = SicoRequest(
+            systemPrompt = File("src/main/assets/${SicoProtocol.SYSTEM_PROMPT_ASSET}").readText(),
+            textBeforeImage = SicoProtocol.userPrompt("Tap the blue rectangle", emptyList()),
+            thinking = true,
+            maxTokens = 1536,
+        )
+        suspend fun step() = SicoVisionEngine.withModel(
+            SicoVisionEngine.nextRequestId(),
+            models.resolve(SicoVisionModel.modelFileName).absolutePath,
+            models.resolve(SicoVisionModel.projectorFileName).absolutePath,
+            File("build/sico-host/bin").absolutePath,
+            EngineOptions(stateCache = cache.resolve("state-").absolutePath),
+        ) { it.generate(screenshot, request) }
+
+        val first = step()
+        val saved = cache.listFiles().orEmpty().single()
+        val written = saved.lastModified()
+        assertEquals(first, step())
+        assertEquals("The saved state was not reused", written, saved.lastModified())
+        cache.deleteRecursively()
+        Unit
     }
 }

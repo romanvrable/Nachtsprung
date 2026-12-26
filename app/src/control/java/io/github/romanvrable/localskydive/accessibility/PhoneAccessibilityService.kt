@@ -9,9 +9,14 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.hardware.camera2.CameraAccessException
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.os.SystemClock
+import android.provider.AlarmClock
 import android.view.Display
 import android.provider.Settings
 import android.view.Gravity
@@ -26,6 +31,7 @@ import io.github.romanvrable.localskydive.agent.AgentOutcome
 import io.github.romanvrable.localskydive.agent.AgentRunStore
 import io.github.romanvrable.localskydive.agent.AgentRunner
 import io.github.romanvrable.localskydive.agent.AgentSafetyPolicy
+import io.github.romanvrable.localskydive.agent.InstantCommand
 import io.github.romanvrable.localskydive.agent.OpenAppRequest
 import io.github.romanvrable.localskydive.agent.ScreenElement
 import io.github.romanvrable.localskydive.agent.ScreenObservation
@@ -34,10 +40,15 @@ import io.github.romanvrable.localskydive.agent.SicoProtocol
 import io.github.romanvrable.localskydive.agent.screenshotSize
 import io.github.romanvrable.localskydive.ui.RunHistory
 import io.github.romanvrable.localskydive.ui.plainMessage
+import io.github.romanvrable.localskydive.vision.Acceleration
+import io.github.romanvrable.localskydive.vision.EngineOptions
+import io.github.romanvrable.localskydive.vision.SicoProgress
 import io.github.romanvrable.localskydive.vision.SicoRequest
+import io.github.romanvrable.localskydive.vision.SicoSession
 import io.github.romanvrable.localskydive.vision.SicoVisionEngine
 import io.github.romanvrable.localskydive.vision.SicoVisionModel
 import io.github.romanvrable.localskydive.vision.SicoVisionModelStore
+import io.github.romanvrable.localskydive.vision.stateCache
 import java.lang.ref.WeakReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -57,6 +68,8 @@ class PhoneAccessibilityService : AccessibilityService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var run: Job? = null
     private var requestId = 0L
+    /** The run whose result has not been shown yet, or 0. */
+    private var activeRun = 0L
 
     /** Uptime of the last screen change reported by another app. */
     @Volatile
@@ -105,17 +118,23 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (run?.isActive == true) return false
         val id = SicoVisionEngine.nextRequestId()
         requestId = id
+        activeRun = id
         removeCapturePill()
         currentTask = task
         val preparing = getString(R.string.ask_preparing)
         AgentRunStore.start(preparing)
         overlay.startRun(task)
-        overlay.showRunning(preparing)
         run = scope.launch {
             var outcome: AgentOutcome = AgentOutcome.Stopped("You stopped the task")
             try {
-                delay(1_000) // Let the app behind Nachtsprung come back to the front.
-                outcome = runAgent(id, task, overlay)
+                val done = runInstantly(task)
+                if (done != null) {
+                    outcome = AgentOutcome.Done(done)
+                } else {
+                    overlay.showRunning(preparing)
+                    delay(1_000) // Let the app behind Nachtsprung come back to the front.
+                    outcome = runAgent(id, task, overlay)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -123,7 +142,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             } catch (error: LinkageError) {
                 outcome = AgentOutcome.Stopped(getString(R.string.runtime_unavailable))
             } finally {
-                finishRun(outcome)
+                report(id, outcome)
             }
         }
         return true
@@ -135,74 +154,226 @@ class PhoneAccessibilityService : AccessibilityService() {
         val systemPrompt = assets.open(SicoProtocol.SYSTEM_PROMPT_ASSET).bufferedReader().use {
             it.readText()
         }
-        return SicoVisionEngine.withModel(
-            id,
-            models.modelPath(SicoVisionModel.modelFileName),
-            models.modelPath(SicoVisionModel.projectorFileName),
-            applicationInfo.nativeLibraryDir,
-        ) { session ->
-            val device = AccessibilityAgentDevice(this, overlay)
-            // Starting a named app directly saves several slow model steps.
-            val before = device.capture()
-            val opened = withContext(Dispatchers.Main) { openRequestedApp(task) }
-            val recordStep: suspend (String) -> Unit = { line ->
-                AgentRunStore.step(line)
-                withContext(Dispatchers.Main) { overlay.noteStep(line) }
+        val loading = getString(R.string.run_loading)
+        overlay.showRunning(loading)
+        AgentRunStore.status(loading)
+        val options = EngineOptions(useGpu = Acceleration.useGpu(this), stateCache = stateCache(this))
+        // Loading on the GPU compiles kernels in the driver, which can crash the whole app.
+        if (options.useGpu) Acceleration.markUsing(this, true)
+        val loadStarted = SystemClock.elapsedRealtime()
+        try {
+            return SicoVisionEngine.withModel(
+                id,
+                models.modelPath(SicoVisionModel.modelFileName),
+                models.modelPath(SicoVisionModel.projectorFileName),
+                applicationInfo.nativeLibraryDir,
+                options,
+                onModelLoaded = { if (options.useGpu) Acceleration.markUsing(this, false) },
+            ) { session ->
+                val features = Regex("""(\w+) = 1""").findAll(SicoVisionEngine.systemInfo())
+                    .map { it.groupValues[1] }.distinct().joinToString(" ")
+                AgentRunStore.step(
+                    "    Model ready in ${seconds(SystemClock.elapsedRealtime() - loadStarted)} on " +
+                        "${session.device}, ${options.threads} threads ($features)",
+                )
+                operate(id, task, overlay, session, systemPrompt, options.useGpu)
             }
-            if (opened != null) {
-                recordStep("Opened $opened")
-                device.settle(before, 6_000)
-            }
-            AgentRunner(
-                device = device,
-                model = { prompt, screenshot ->
-                    val request = SicoRequest(
-                        systemPrompt,
-                        textBeforeImage = prompt,
-                        thinking = true,
-                        maxTokens = MAX_REPLY_TOKENS,
-                    )
-                    session.generate(screenshot, request)
-                },
-            ).run(
-                task,
-                onStatus = { status ->
-                    withContext(Dispatchers.Main) {
-                        overlay.showRunning(status)
-                        AgentRunStore.status(status)
-                    }
-                },
-                onStep = recordStep,
-                earlierSteps = listOfNotNull(opened?.let { "Opened $it." }),
-            )
+        } finally {
+            if (options.useGpu) Acceleration.markUsing(this, false)
         }
     }
 
-    private fun openRequestedApp(task: String): String? {
-        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = packageManager.queryIntentActivities(launcher, 0).associateBy {
-            it.loadLabel(packageManager).toString()
+    private suspend fun operate(
+        id: Long,
+        task: String,
+        overlay: AgentOverlay,
+        session: SicoSession,
+        systemPrompt: String,
+        useGpu: Boolean,
+    ): AgentOutcome {
+        val device = AccessibilityAgentDevice(this, overlay)
+        // Starting a named app directly saves several slow model steps.
+        val before = device.capture()
+        val opened = findApp(task)?.let { (app, activity) ->
+            app.label.takeIf { withContext(Dispatchers.Main) { openApp(activity) } }
         }
-        val name = OpenAppRequest.match(task, apps.keys) ?: return null
-        val activity = apps.getValue(name).activityInfo
-        if (AgentSafetyPolicy.isSensitiveApp(activity.packageName)) return null
+        val recordStep: suspend (String) -> Unit = { line ->
+            AgentRunStore.step(line)
+            withContext(Dispatchers.Main) { overlay.noteStep(line) }
+        }
+        if (opened != null) {
+            recordStep("Opened $opened")
+            device.settle(before, 6_000)
+        }
+        return AgentRunner(
+            device = device,
+            model = { prompt, screenshot ->
+                val request = SicoRequest(
+                    systemPrompt,
+                    textBeforeImage = prompt,
+                    thinking = true,
+                    maxTokens = MAX_REPLY_TOKENS,
+                )
+                val progress = StepProgress(id, overlay)
+                val reply = Acceleration.guard(this, useGpu) {
+                    session.generate(screenshot, request, progress)
+                }
+                AgentRunStore.step(progress.timings)
+                reply
+            },
+        ).run(
+            task,
+            onStatus = { status ->
+                withContext(Dispatchers.Main) {
+                    overlay.showRunning(status)
+                    AgentRunStore.status(status)
+                }
+            },
+            onStep = recordStep,
+            earlierSteps = listOfNotNull(opened?.let { "Opened $it." }),
+        )
+    }
+
+    /** Shows what a model step is doing now and keeps how long each part took. */
+    private inner class StepProgress(private val id: Long, private val overlay: AgentOverlay) : SicoProgress {
+        private var image = ""
+        var timings = ""
+            private set
+
+        override fun onImageRead(millis: Long, tokens: Int) {
+            image = "screen ${seconds(millis)} ($tokens tokens)"
+            show(getString(R.string.run_thinking))
+        }
+
+        override fun onReply(text: String) = show(SicoProtocol.preview(text))
+
+        override fun onFinished(promptMillis: Long, replyMillis: Long, tokens: Int) {
+            timings = "    $image, reading ${seconds(promptMillis)}, reply ${seconds(replyMillis)} ($tokens tokens)"
+        }
+
+        private fun show(activity: String) {
+            scope.launch { if (activeRun == id) overlay.showActivity(activity) }
+        }
+    }
+
+    private fun seconds(millis: Long) = "%.1f s".format(millis / 1000f)
+
+    /** Carries out a request that needs no model. Returns what was done, or null to use the model. */
+    private suspend fun runInstantly(task: String): String? {
+        val command = InstantCommand.parse(task)
+        if (command == null) {
+            val (app, activity) = findApp(task) ?: return null
+            if (!app.onlyOpening) return null
+            return getString(R.string.app_opened, app.label).takeIf { openApp(activity) }
+        }
+        return when (command) {
+            is InstantCommand.Torch ->
+                getString(if (command.on) R.string.torch_on else R.string.torch_off).takeIf { setTorch(command.on) }
+            is InstantCommand.Timer -> getString(R.string.timer_set, durationText(command.seconds)).takeIf {
+                open(
+                    Intent(AlarmClock.ACTION_SET_TIMER)
+                        .putExtra(AlarmClock.EXTRA_LENGTH, command.seconds)
+                        .putExtra(AlarmClock.EXTRA_SKIP_UI, true),
+                )
+            }
+            is InstantCommand.Alarm ->
+                getString(R.string.alarm_set, "%02d:%02d".format(command.hour, command.minute)).takeIf {
+                    open(
+                        Intent(AlarmClock.ACTION_SET_ALARM)
+                            .putExtra(AlarmClock.EXTRA_HOUR, command.hour)
+                            .putExtra(AlarmClock.EXTRA_MINUTES, command.minute)
+                            .putExtra(AlarmClock.EXTRA_SKIP_UI, true),
+                    )
+                }
+            is InstantCommand.SettingsPage ->
+                getString(R.string.settings_opened).takeIf { open(Intent(settingsAction(command.page))) }
+            InstantCommand.Home -> global(GLOBAL_ACTION_HOME, R.string.went_home)
+            InstantCommand.Notifications -> global(GLOBAL_ACTION_NOTIFICATIONS, R.string.opened_notifications)
+            InstantCommand.Screenshot -> {
+                delay(800) // Let Nachtsprung's own screen leave first.
+                global(GLOBAL_ACTION_TAKE_SCREENSHOT, R.string.took_screenshot)
+            }
+        }
+    }
+
+    private fun setTorch(on: Boolean): Boolean {
+        val cameras = getSystemService(CameraManager::class.java)
         return try {
-            startActivity(
-                Intent(launcher)
-                    .setClassName(activity.packageName, activity.name)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
-            )
-            name
-        } catch (error: ActivityNotFoundException) {
-            null
-        } catch (error: SecurityException) {
-            null
+            val camera = cameras.cameraIdList.firstOrNull {
+                val camera = cameras.getCameraCharacteristics(it)
+                camera.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+                    camera.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+            } ?: return false
+            cameras.setTorchMode(camera, on)
+            true
+        } catch (error: CameraAccessException) {
+            false
+        } catch (error: IllegalArgumentException) {
+            false
         }
+    }
+
+    private fun open(intent: Intent): Boolean = try {
+        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    } catch (error: ActivityNotFoundException) {
+        false
+    } catch (error: SecurityException) {
+        false
+    }
+
+    private fun global(action: Int, done: Int): String? =
+        getString(done).takeIf { performGlobalAction(action) }
+
+    private fun settingsAction(page: InstantCommand.Page) = when (page) {
+        InstantCommand.Page.ALL -> Settings.ACTION_SETTINGS
+        InstantCommand.Page.WIFI -> Settings.ACTION_WIFI_SETTINGS
+        InstantCommand.Page.BLUETOOTH -> Settings.ACTION_BLUETOOTH_SETTINGS
+        InstantCommand.Page.DISPLAY -> Settings.ACTION_DISPLAY_SETTINGS
+        InstantCommand.Page.SOUND -> Settings.ACTION_SOUND_SETTINGS
+        InstantCommand.Page.BATTERY -> Intent.ACTION_POWER_USAGE_SUMMARY
+        InstantCommand.Page.LOCATION -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+        InstantCommand.Page.AIRPLANE -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
+        InstantCommand.Page.HOTSPOT -> Settings.ACTION_WIRELESS_SETTINGS
+        InstantCommand.Page.NFC -> Settings.ACTION_NFC_SETTINGS
+    }
+
+    private fun durationText(seconds: Int) = listOfNotNull(
+        (seconds / 3600).takeIf { it > 0 }?.let { "$it h" },
+        (seconds % 3600 / 60).takeIf { it > 0 }?.let { "$it min" },
+        (seconds % 60).takeIf { it > 0 }?.let { "$it s" },
+    ).joinToString(" ")
+
+    /** The installed app the task asks to open, unless Nachtsprung stays out of it. */
+    private suspend fun findApp(task: String): Pair<OpenAppRequest.Match, ActivityInfo>? =
+        withContext(Dispatchers.Default) {
+            val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val apps = packageManager.queryIntentActivities(launcher, 0).associateBy {
+                it.loadLabel(packageManager).toString()
+            }
+            val match = OpenAppRequest.match(task, apps.keys) ?: return@withContext null
+            val activity = apps.getValue(match.label).activityInfo
+            if (AgentSafetyPolicy.isSensitiveApp(activity.packageName)) null else match to activity
+        }
+
+    private fun openApp(activity: ActivityInfo): Boolean = open(
+        Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .setClassName(activity.packageName, activity.name)
+            .addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
+    )
+
+    /** Shows a run's result once, unless it was already stopped. */
+    private fun report(id: Long, outcome: AgentOutcome) {
+        if (activeRun != id) return
+        activeRun = 0
+        finishRun(outcome)
     }
 
     private fun finishRun(outcome: AgentOutcome) {
         val result = when (outcome) {
             is AgentOutcome.Answer -> outcome.message
+            is AgentOutcome.Done -> outcome.message
             // The model's word is not proof, so say who reported it.
             is AgentOutcome.Completed -> "Reported done, please check. ${outcome.message}"
             is AgentOutcome.Infeasible -> "Could not do it. ${outcome.message}"
@@ -210,14 +381,15 @@ class PhoneAccessibilityService : AccessibilityService() {
         }
         AgentRunStore.finish(result)
         RunHistory.add(currentTask, result, AgentRunStore.state.value.steps)
-        overlay?.showResult(result)
+        overlay?.showResult(result, closeAfterMillis = 4_000L.takeIf { outcome is AgentOutcome.Done })
     }
 
     private fun stopRun() {
         val job = run?.takeIf { it.isActive } ?: return
-        overlay?.showRunning("Stopping…")
         SicoVisionEngine.cancel(requestId)
         job.cancel()
+        // The native code may need a moment to stop; the user does not wait for it.
+        report(activeRun, AgentOutcome.Stopped("You stopped the task"))
     }
 
     private fun captureCurrentScreen(callback: (Result<ScreenObservation>) -> Unit) {

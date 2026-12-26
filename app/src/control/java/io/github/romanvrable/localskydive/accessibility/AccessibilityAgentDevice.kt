@@ -75,10 +75,10 @@ internal class AccessibilityAgentDevice(
         // Accessibility screenshots must be at least 333 ms apart.
         delay(lastScreenshot + 400 - SystemClock.uptimeMillis())
         lastScreenshot = SystemClock.uptimeMillis()
-        val areaBefore = overlay.area()
+        val areasBefore = overlay.areas()
         val screenshot = screenshot()
         // The panel can resize while the picture is taken, so leave out both.
-        val covered = listOfNotNull(areaBefore, overlay.area()).reduceOrNull(ScreenArea::union)
+        val covered = areasBefore + overlay.areas()
         return withContext(Dispatchers.Default) { encode(screenshot, packageName, visible, covered) }
     }
 
@@ -127,28 +127,33 @@ internal class AccessibilityAgentDevice(
         }
 
     override suspend fun show(action: AgentAction, screen: ScreenCapture) = withContext(Dispatchers.Main) {
-        touchPoints(action, screen).takeIf { it.isNotEmpty() }?.let { overlay.pointAt(it) } ?: Unit
+        val point = touchPoints(action, screen).firstOrNull() ?: fieldPoint(action)
+        point?.let { (x, y) -> overlay.pointAt(x, y) }
+        Unit
     }
 
     override suspend fun perform(action: AgentAction, screen: ScreenCapture): String? =
         withContext(Dispatchers.Main) {
             val failed = "Android did not perform the gesture"
             when (action) {
-                is AgentAction.Click -> touchGesture { tap(pixel(action.point, screen)) }
+                is AgentAction.Click -> touchGesture {
+                    overlay.tapped()
+                    tap(pixel(action.point, screen))
+                }
                 is AgentAction.DoubleTap -> touchGesture {
+                    overlay.tapped(2)
                     val at = pixel(action.point, screen)
                     gesture(stroke(at, at, 0, 60), stroke(at, at, 150, 60))
                 }
                 is AgentAction.LongPress -> touchGesture {
+                    overlay.tapped()
                     val at = pixel(action.point, screen)
                     gesture(stroke(at, at, 0, 1_000))
                 }
-                is AgentAction.Drag -> touchGesture {
-                    gesture(stroke(pixel(action.from, screen), pixel(action.to, screen), 0, 400))
-                }
+                is AgentAction.Drag -> touchGesture { swipe(pixel(action.from, screen), pixel(action.to, screen), 400) }
                 is AgentAction.Scroll -> touchGesture { scroll(action.direction, screen) }
-                is AgentAction.InputText -> type(action.text)
-                AgentAction.KeyboardEnter -> pressEnter()
+                is AgentAction.InputText -> type(action.text).also { overlay.tapped() }
+                AgentAction.KeyboardEnter -> pressEnter().also { overlay.tapped() }
                 AgentAction.NavigateBack ->
                     failed.takeUnless { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) }
                 AgentAction.NavigateHome ->
@@ -163,13 +168,7 @@ internal class AccessibilityAgentDevice(
 
     override suspend fun confirm(question: String, action: AgentAction, screen: ScreenCapture): Approval =
         withContext(Dispatchers.Main) {
-            val marks = touchPoints(action, screen).ifEmpty {
-                focusedField()
-                    ?.takeIf { action is AgentAction.InputText || action == AgentAction.KeyboardEnter }
-                    ?.let { bounds(it) }
-                    ?.let { listOf(it.exactCenterX() to it.exactCenterY()) }
-                    .orEmpty()
-            }
+            val marks = touchPoints(action, screen).ifEmpty { listOfNotNull(fieldPoint(action)) }
             val app = activePackage()?.let(::appName)
             overlay.confirm(if (app != null) "$app: $question" else question, marks)
         }
@@ -199,7 +198,18 @@ internal class AccessibilityAgentDevice(
     }
 
     private suspend fun touchGesture(block: suspend () -> Boolean): String? =
-        if (overlay.hidden(block)) null else "Android did not perform the gesture"
+        if (overlay.hidden(keepCursor = true, block = block)) null else "Android did not perform the gesture"
+
+    private suspend fun swipe(from: Pair<Float, Float>, to: Pair<Float, Float>, millis: Long): Boolean {
+        overlay.swiping(from, to, millis)
+        return gesture(stroke(from, to, 0, millis))
+    }
+
+    /** Where typing goes, for the actions that type. */
+    private fun fieldPoint(action: AgentAction): Pair<Float, Float>? = focusedField()
+        ?.takeIf { action is AgentAction.InputText || action == AgentAction.KeyboardEnter }
+        ?.let(::bounds)
+        ?.let { it.exactCenterX() to it.exactCenterY() }
 
     private fun activePackage(): String? = service.rootInActiveWindow?.packageName?.toString()
 
@@ -248,7 +258,7 @@ internal class AccessibilityAgentDevice(
             (from.second + dy * unit).coerceIn(0f, screen.height - 1f)
         // Sideways swipes are slow, so they scroll without flinging a row or notification away.
         val duration = if (dx == 0f) 400L else 800L
-        return gesture(stroke(from, to, 0, duration))
+        return swipe(from, to, duration)
     }
 
     private fun stroke(
@@ -490,7 +500,7 @@ internal class AccessibilityAgentDevice(
         screenshot: ScreenshotResult,
         packageName: String?,
         visible: Set<String>,
-        covered: ScreenArea?,
+        covered: List<ScreenArea>,
     ): ScreenCapture {
         val buffer = screenshot.hardwareBuffer
         try {

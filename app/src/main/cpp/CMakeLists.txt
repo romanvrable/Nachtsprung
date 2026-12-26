@@ -70,6 +70,11 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(llama_cpp)
 
+if(TARGET ggml-opencl)
+    # Not named like a ggml backend, so it is only loaded when the app turns the GPU on.
+    set_target_properties(ggml-opencl PROPERTIES OUTPUT_NAME nacht-opencl)
+endif()
+
 add_library(localskydive_inference SHARED inference.cpp)
 target_compile_features(localskydive_inference PRIVATE cxx_std_17)
 target_include_directories(localskydive_inference PRIVATE
