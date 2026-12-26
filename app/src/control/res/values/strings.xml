@@ -1,12 +1,9 @@
 <resources>
     <string name="accessibility_service_name">Nachtsprung phone control</string>
     <string name="accessibility_service_description">Lets Nachtsprung capture the screen when you ask and, only while a task you started is running, read on-screen labels and tap, type, scroll and press Back or Home for you. A Stop button stays on screen, risky steps ask first, and everything runs on this phone.</string>
-    <string name="accessibility_overlay_status">Nachtsprung · capture</string>
-    <string name="accessibility_overlay_description">Tap to capture this screen for Nachtsprung</string>
-    <string name="accessibility_enabled">Phone control: enabled</string>
-    <string name="accessibility_disabled">Phone control: not enabled in Accessibility settings</string>
-    <string name="accessibility_settings">Open Accessibility settings</string>
-    <string name="screen_capture_unavailable">The Accessibility service is not connected. Check Accessibility settings and try again.</string>
-    <string name="screen_capture_button">Capture screen locally</string>
-    <string name="screen_input_help">Tap the floating Nachtsprung button on the screen you want to capture. The image and visible labels stay in memory on this device.</string>
+    <string name="accessibility_overlay_status">Capture this screen</string>
+    <string name="accessibility_overlay_description">Capture this screen and return to Nachtsprung</string>
+    <string name="screen_capture_unavailable">Phone control is not connected. Check Accessibility settings and try again.</string>
+    <string name="screen_capture_button">Capture another screen</string>
+    <string name="screen_input_help">Tap the button below, open the screen you mean, then tap “Capture this screen”. The picture stays in memory on this phone.</string>
 </resources>

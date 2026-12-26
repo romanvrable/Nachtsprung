@@ -7,9 +7,6 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.lifecycleScope
 import io.github.romanvrable.localskydive.agent.ScreenObservation
 import io.github.romanvrable.localskydive.agent.ScreenObservationRepository
@@ -38,10 +35,7 @@ internal class ScreenInput(private val activity: ComponentActivity) {
         }
     }
 
-    @Composable
-    fun Permissions() {
-        Text(stringResource(R.string.picker_privacy))
-    }
+    fun openAccessibilitySettings() = Unit
 
     fun request() {
         try {

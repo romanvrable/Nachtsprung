@@ -3,13 +3,9 @@ package io.github.romanvrable.localskydive
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import io.github.romanvrable.localskydive.accessibility.PhoneAccessibilityService
@@ -24,27 +20,25 @@ internal class ScreenInput(private val activity: ComponentActivity) : DefaultLif
     }
 
     override fun onResume(owner: LifecycleOwner) {
-        enabled = PhoneAccessibilityService.isEnabled(activity)
+        enabled = PhoneControl.isEnabled(activity)
+        // Coming back without capturing withdraws the offer.
+        PhoneAccessibilityService.withdrawCapture()
     }
 
-    @Composable
-    fun Permissions() {
-        Text(stringResource(if (enabled) R.string.accessibility_enabled else R.string.accessibility_disabled))
-        OutlinedButton(onClick = { activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
-            Text(stringResource(R.string.accessibility_settings))
-        }
+    fun openAccessibilitySettings() {
+        activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
     }
 
+    /** Steps aside and shows a capture button over whatever the user wants to ask about. */
     fun request() {
+        if (PhoneAccessibilityService.offerCapture()) {
+            activity.moveTaskToBack(true)
+            return
+        }
         val id = ScreenObservationRepository.beginCapture() ?: return
-        val requested = PhoneAccessibilityService.captureScreen {
-            ScreenObservationRepository.completeCapture(id, it)
-        }
-        if (!requested) {
-            ScreenObservationRepository.completeCapture(
-                id,
-                Result.failure(IllegalStateException(activity.getString(R.string.screen_capture_unavailable))),
-            )
-        }
+        ScreenObservationRepository.completeCapture(
+            id,
+            Result.failure(IllegalStateException(activity.getString(R.string.screen_capture_unavailable))),
+        )
     }
 }

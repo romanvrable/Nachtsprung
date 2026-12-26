@@ -1,35 +1,137 @@
 <resources>
     <string name="app_name">Nachtsprung</string>
-    <string name="assistant_select">Set as default assistant</string>
-    <string name="assistant_settings">Open default app settings</string>
-    <string name="assistant_selected">Default assistant: Nachtsprung</string>
-    <string name="assistant_not_selected">Default assistant: not selected</string>
-    <string name="assistant_unavailable">The assistant role is not available on this device.</string>
-    <string name="assistant_invoked">Assistant opened. Choose a task; microphone and capture remain off until requested.</string>
-    <string name="assistant_privacy">System assistant invocation opens this app only. It does not automatically record audio or capture a screen. Samsung button and gesture support depends on your system settings.</string>
-    <string name="analysis_stop">Stop analysis</string>
-    <string name="analysis_stopping">Stopping at the next native checkpoint and releasing the model…</string>
-    <string name="use_transcript">Use transcript as screen question</string>
-    <string name="screen_capture_ready">Image ready for local analysis</string>
-    <string name="screen_capture_in_progress">Preparing image…</string>
-    <string name="screen_capture_error">Could not prepare image: %1$s</string>
-    <string name="screen_capture_package">Captured app: %1$s</string>
-    <string name="screen_capture_selected">Selected screenshot</string>
-    <string name="screen_capture_clear">Clear capture</string>
-    <string name="screen_capture_elements">Visible labels for local understanding</string>
-    <string name="screen_capture_preview">On-device screen capture preview</string>
-    <string name="control_title">5. Phone control</string>
-    <string name="control_picker_edition">This is the Picker edition: it only reads screenshots you choose. Install the Control edition to let Nachtsprung operate the phone.</string>
-    <string name="control_help">Describe a task. Nachtsprung looks at the screen, decides one step at a time on this phone, and taps, types and scrolls for you. Stop stays on screen. It asks before risky steps and never makes payments or types into password fields. Each step takes a while.</string>
-    <string name="control_needs_accessibility">Turn on Nachtsprung phone control in Accessibility settings (card 2).</string>
-    <string name="control_needs_model">Download the vision model first (card 3).</string>
-    <string name="control_task_label">Task, e.g. “Turn on the flashlight”</string>
-    <string name="control_use_transcript">Use transcript as task</string>
-    <string name="control_start">Start task</string>
+    <string name="back">Back</string>
+    <string name="cancel">Cancel</string>
+    <string name="finish">Finish</string>
+    <string name="continue_button">Continue</string>
+    <string name="skip_for_now">Skip for now</string>
+    <string name="turn_on">Turn on</string>
+    <string name="app_info">Open App info</string>
+    <string name="project">Project page</string>
+
+    <!-- Setup -->
+    <string name="setup_progress">Setup · %1$d of %2$d</string>
+    <string name="welcome_title">Your phone, hands-free</string>
+    <string name="welcome_control">Say what you want done. Nachtsprung looks at the screen and taps, types and scrolls for you, one step at a time.</string>
+    <string name="welcome_picker">Choose a screenshot and ask about it. This edition cannot operate your phone.</string>
+    <string name="welcome_privacy">Everything is worked out on this phone. Screens, voice and tasks are not uploaded; the internet is only used to download what Nachtsprung needs.</string>
+    <string name="welcome_safety">It reads the screen only during a task you start or when you ask. A Stop button stays on screen, it asks before risky steps, and it never pays or types passwords. It is experimental and will make mistakes.</string>
+    <string name="get_started">Get started</string>
+    <string name="setup_skip_all">Skip setup</string>
+    <string name="control_setup_title">Turn on phone control</string>
+    <string name="control_setup_why">Android needs your permission in Accessibility settings before Nachtsprung can see the screen and tap for you. You can turn it off there at any time.</string>
+    <string name="control_setup_how">Open Accessibility → Installed apps (on some phones: Downloaded apps) → Nachtsprung phone control → turn it on. Then come back here.</string>
+    <string name="accessibility_settings">Open Accessibility settings</string>
+    <string name="restricted_title">Switch greyed out or blocked?</string>
+    <string name="restricted_steps">Android blocks this for apps installed from a download until you allow it:\n1. Open App info below.\n2. Tap ⋮ in the top corner, then “Allow restricted settings”. The menu only appears after you have tried the switch once.\n3. Come back and open Accessibility settings again.</string>
+    <string name="download_title">Download once, then work offline</string>
+    <string name="download_why">Nachtsprung needs one large download to read the screen and plan steps. It keeps going while you fold the phone or use other apps.</string>
+    <string name="extras_title">Make it handy</string>
+    <string name="extras_optional">All of this is optional and can be changed later.</string>
+    <string name="extras_voice_title">Voice typing</string>
+    <string name="first_task_title">Try something harmless</string>
+    <string name="first_task_help">This puts a task in the box. Nothing happens until you tap Start. Each step can take a while, and Stop is always on screen.</string>
+    <string name="first_task">Open the Clock app</string>
+    <string name="first_task_use">Put it in the task box</string>
+    <string name="first_task_picker">Take a screenshot of anything, then choose it under “Ask about a screen”.</string>
+    <string name="setup_needed">Setup is not finished yet.</string>
+    <string name="setup_finish">Finish setup</string>
+    <string name="setup_again">Run setup again</string>
+
+    <!-- Downloads -->
+    <string name="model_screen">Screen reading and control</string>
+    <string name="model_voice">Voice typing</string>
+    <string name="download_needed">One download is still missing</string>
+    <string name="download_channel">Downloads</string>
+    <string name="download_start">Download</string>
+    <string name="download_resume">Resume</string>
+    <string name="download_retry">Retry</string>
+    <string name="download_pause">Pause</string>
+    <string name="download_installed">Ready, works offline ✓</string>
+    <string name="download_starting">Starting…</string>
+    <string name="download_checking">Checking what is already there…</string>
+    <string name="download_waiting">Waiting for the other download to finish…</string>
+    <string name="download_retrying">Connection lost. Trying again…</string>
+    <string name="download_amount">%1$s of %2$s · %3$d%%</string>
+    <string name="download_eta">about %1$s left</string>
+    <string name="download_no_space">Not enough storage. Free %1$s more, then retry.</string>
+    <string name="download_failed">Download stopped: %1$s. What was downloaded is kept.</string>
+    <string name="download_ready">%1$s is ready</string>
+    <string name="metered_title">Use mobile data?</string>
+    <string name="metered_text">This connection is metered. The download is %1$s.</string>
+    <string name="metered_confirm">Download anyway</string>
+
+    <!-- Voice -->
+    <string name="voice_start">Speak</string>
+    <string name="voice_stop">Stop recording</string>
+    <string name="voice_recording">Listening… tap the square when you are done (20 seconds at most).</string>
+    <string name="voice_transcribing">Writing it down on this phone…</string>
+    <string name="voice_nothing_heard">Nothing was heard. Try again somewhere quieter.</string>
+    <string name="voice_no_permission">Allow the microphone in App info to use voice typing.</string>
+    <string name="voice_unavailable">The microphone is not available right now.</string>
+    <string name="voice_failed">Voice typing did not work. Try again.</string>
+    <string name="voice_needs_download">Voice typing needs a one-time download first.</string>
+
+    <!-- Tasks -->
+    <string name="composer_title">What should I do?</string>
+    <string name="task_label">Describe a task</string>
+    <string-array name="task_examples">
+        <item>Turn on the flashlight</item>
+        <item>Set a timer for 5 minutes</item>
+        <item>Show my Wi-Fi settings</item>
+    </string-array>
+    <string name="task_start">Start</string>
+    <string name="task_help">Takes it one step at a time, shows Stop throughout and asks before risky steps.</string>
+    <string name="running_title">Working on it</string>
+    <string name="control_off">Phone control is off</string>
     <string name="control_not_connected">Phone control is not connected. Turn it off and on again in Accessibility settings.</string>
+    <string name="history_title">Recent tasks</string>
+    <string name="history_empty">Finished tasks show up here.</string>
+    <string name="history_try_again">Try again</string>
+    <string name="history_show_steps">Show steps</string>
+    <string name="history_hide_steps">Hide steps</string>
+    <string name="history_clear">Clear history</string>
+    <string name="history_memory_only">Kept only until the app is closed by Android; never saved to storage.</string>
+    <string name="hud_step">Step %1$d of %2$d</string>
+    <string name="hud_step_short">Step %1$d/%2$d</string>
+    <string name="hud_elapsed">%1$d s</string>
+    <string name="hud_waiting">Waiting for you</string>
+    <string name="hud_finished">Finished</string>
     <string name="agent_allow">Allow</string>
     <string name="agent_skip">Skip</string>
     <string name="agent_stop">Stop</string>
     <string name="agent_close">Close</string>
     <string name="agent_working">Working…</string>
+
+    <!-- Screen questions -->
+    <string name="ask_title">Ask about a screen</string>
+    <string name="mode_ask">Answer</string>
+    <string name="mode_guide">Guide me</string>
+    <string name="mode_review">Suggest a step</string>
+    <string name="ask_label">Your question</string>
+    <string name="ask_button">Ask</string>
+    <string name="ask_preparing">Getting ready…</string>
+    <string name="ask_thinking">Thinking on this phone; this can take a while…</string>
+    <string name="ask_done">Nothing on your phone was tapped or changed.</string>
+    <string name="ask_cancelled">Stopped.</string>
+    <string name="ask_stopping">Stopping…</string>
+    <string name="ask_failed">Could not read the screen</string>
+    <string name="runtime_unavailable">This phone cannot run Nachtsprung’s on-device engine.</string>
+    <string name="screen_capture_in_progress">Preparing image…</string>
+    <string name="screen_capture_error">Could not get the image: %1$s</string>
+    <string name="screen_capture_clear">Remove image</string>
+    <string name="screen_capture_preview">The image you are asking about</string>
+
+    <!-- Shortcuts and privacy -->
+    <string name="shortcuts_title">Open from any app</string>
+    <string name="assistant_select">Set as default assistant</string>
+    <string name="assistant_settings">Open default app settings</string>
+    <string name="assistant_selected">Default assistant: Nachtsprung</string>
+    <string name="assistant_not_selected">Default assistant: not Nachtsprung</string>
+    <string name="assistant_privacy">As your assistant, the button or gesture opens the task box. It never starts listening or looks at the screen by itself.</string>
+    <string name="tile_add">Add Quick Settings tile</string>
+    <string name="tile_manual">You can also add the Nachtsprung tile when editing Quick Settings.</string>
+    <string name="settings_title">Privacy and settings</string>
+    <string name="privacy_control">Screens, voice and tasks stay on this phone and are not saved. Phone control acts only during a task you started; screen questions never act.</string>
+    <string name="privacy_picker">This edition reads only the screenshot you choose. It cannot operate your phone, and has no Accessibility service or floating button.</string>
 </resources>

@@ -1,6 +1,5 @@
 <resources>
-    <string name="picker_privacy">This edition has no Accessibility service or floating overlay. Choose a single screenshot without granting access to your whole library.</string>
-    <string name="screen_input_help">Take a screenshot, then choose it here. Nachtsprung reads only the image you select. Clearing the preview does not delete the original from your gallery.</string>
+    <string name="screen_input_help">Take a screenshot, then choose it here. Nachtsprung reads only the image you select; removing it here does not delete it from your gallery.</string>
     <string name="screen_capture_button">Choose screenshot</string>
     <string name="picker_decode_error">Choose a readable, still screenshot and try again.</string>
     <string name="picker_unavailable">No system image picker is available.</string>

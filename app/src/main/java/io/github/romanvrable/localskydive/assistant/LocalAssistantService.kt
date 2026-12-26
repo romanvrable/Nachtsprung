@@ -6,7 +6,6 @@ import android.os.Bundle
 import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
-import io.github.romanvrable.localskydive.MainActivity
 
 class LocalAssistantService : VoiceInteractionService() {
     override fun onReady() {
@@ -27,7 +26,7 @@ private class LocalAssistantSession(context: Context) : VoiceInteractionSession(
         super.onShow(args, showFlags)
         try {
             startAssistantActivity(
-                Intent(context, MainActivity::class.java)
+                Intent(context, ComposerActivity::class.java)
                     .setAction(Intent.ACTION_ASSIST)
                     .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             )

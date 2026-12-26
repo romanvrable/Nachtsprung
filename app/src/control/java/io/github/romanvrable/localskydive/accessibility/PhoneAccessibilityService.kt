@@ -21,6 +21,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import io.github.romanvrable.localskydive.MainActivity
 import io.github.romanvrable.localskydive.R
 import io.github.romanvrable.localskydive.agent.AgentOutcome
 import io.github.romanvrable.localskydive.agent.AgentRunStore
@@ -32,6 +33,8 @@ import io.github.romanvrable.localskydive.agent.ScreenObservation
 import io.github.romanvrable.localskydive.agent.ScreenObservationRepository
 import io.github.romanvrable.localskydive.agent.SicoProtocol
 import io.github.romanvrable.localskydive.agent.screenshotSize
+import io.github.romanvrable.localskydive.ui.RunHistory
+import io.github.romanvrable.localskydive.ui.plainMessage
 import io.github.romanvrable.localskydive.vision.SicoRequest
 import io.github.romanvrable.localskydive.vision.SicoVisionEngine
 import io.github.romanvrable.localskydive.vision.SicoVisionModel
@@ -49,7 +52,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class PhoneAccessibilityService : AccessibilityService() {
-    private var statusPill: TextView? = null
+    private var capturePill: TextView? = null
+    private var currentTask = ""
     private var overlay: AgentOverlay? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var run: Job? = null
@@ -73,7 +77,6 @@ class PhoneAccessibilityService : AccessibilityService() {
             IntentFilter(Intent.ACTION_SCREEN_OFF),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-        showStatusPill()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -90,10 +93,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         overlay?.remove()
         overlay = null
         scope.cancel()
-        statusPill?.let { view ->
-            (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(view)
-        }
-        statusPill = null
+        removeCapturePill()
         if (connectedService?.get() === this) connectedService = null
         super.onDestroy()
     }
@@ -103,9 +103,12 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (run?.isActive == true) return false
         val id = SicoVisionEngine.nextRequestId()
         requestId = id
-        statusPill?.visibility = View.GONE
-        AgentRunStore.start("Loading Sico…")
-        overlay.showRunning("Loading Sico…")
+        removeCapturePill()
+        currentTask = task
+        val preparing = getString(R.string.ask_preparing)
+        AgentRunStore.start(preparing)
+        overlay.startRun(task)
+        overlay.showRunning(preparing)
         run = scope.launch {
             var outcome: AgentOutcome = AgentOutcome.Stopped("You stopped the task")
             try {
@@ -116,7 +119,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             } catch (error: Exception) {
                 if (isActive) outcome = AgentOutcome.Stopped(error.message ?: error.javaClass.simpleName)
             } catch (error: LinkageError) {
-                outcome = AgentOutcome.Stopped("The ARM64 inference runtime could not be loaded")
+                outcome = AgentOutcome.Stopped(getString(R.string.runtime_unavailable))
             } finally {
                 finishRun(outcome)
             }
@@ -126,7 +129,7 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     private suspend fun runAgent(id: Long, task: String, overlay: AgentOverlay): AgentOutcome {
         val models = SicoVisionModelStore(applicationContext)
-        check(models.isInstalled()) { "Download the vision model first" }
+        check(models.isInstalled()) { "Open Nachtsprung and finish the download first" }
         val systemPrompt = assets.open(SicoProtocol.SYSTEM_PROMPT_ASSET).bufferedReader().use {
             it.readText()
         }
@@ -139,8 +142,12 @@ class PhoneAccessibilityService : AccessibilityService() {
             val device = AccessibilityAgentDevice(this, overlay)
             // Starting a named app directly saves several slow model steps.
             val opened = withContext(Dispatchers.Main) { openRequestedApp(task) }
+            val recordStep: suspend (String) -> Unit = { line ->
+                AgentRunStore.step(line)
+                withContext(Dispatchers.Main) { overlay.noteStep(line) }
+            }
             if (opened != null) {
-                AgentRunStore.step("Opened $opened")
+                recordStep("Opened $opened")
                 device.settle()
             }
             AgentRunner(
@@ -162,7 +169,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                         AgentRunStore.status(status)
                     }
                 },
-                onStep = AgentRunStore::step,
+                onStep = recordStep,
                 earlierSteps = listOfNotNull(opened?.let { "Opened $it." }),
             )
         }
@@ -193,13 +200,14 @@ class PhoneAccessibilityService : AccessibilityService() {
     private fun finishRun(outcome: AgentOutcome) {
         val result = when (outcome) {
             is AgentOutcome.Answer -> outcome.message
-            is AgentOutcome.Completed -> "Done. ${outcome.message}"
+            // The model's word is not proof, so say who reported it.
+            is AgentOutcome.Completed -> "Reported done, please check. ${outcome.message}"
             is AgentOutcome.Infeasible -> "Could not do it. ${outcome.message}"
-            is AgentOutcome.Stopped -> "Stopped: ${outcome.message}"
+            is AgentOutcome.Stopped -> "Stopped: ${plainMessage(outcome.message)}"
         }
         AgentRunStore.finish(result)
+        RunHistory.add(currentTask, result, AgentRunStore.state.value.steps)
         overlay?.showResult(result)
-        statusPill?.visibility = View.VISIBLE
     }
 
     private fun stopRun() {
@@ -221,7 +229,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         val displayId = window?.displayId ?: Display.DEFAULT_DISPLAY
         val initialBounds = Rect().also(root::getBoundsInScreen)
         val elements = collectElements(root)
-        statusPill?.visibility = View.INVISIBLE
+        capturePill?.visibility = View.INVISIBLE
 
         try {
             takeScreenshot(
@@ -260,13 +268,11 @@ class PhoneAccessibilityService : AccessibilityService() {
                             Result.failure(error)
                         } finally {
                             buffer.close()
-                            restoreStatusPill()
                         }
                         callback(result)
                     }
 
                     override fun onFailure(errorCode: Int) {
-                        restoreStatusPill()
                         callback(
                             Result.failure(
                                 IllegalStateException(
@@ -278,14 +284,8 @@ class PhoneAccessibilityService : AccessibilityService() {
                 },
             )
         } catch (error: RuntimeException) {
-            restoreStatusPill()
             callback(Result.failure(error))
         }
-    }
-
-    /** The capture button stays off screen while a task runs, so it is never in its screenshots. */
-    private fun restoreStatusPill() {
-        if (run?.isActive != true) statusPill?.visibility = View.VISIBLE
     }
 
     private fun copyScreenshot(hardwareBitmap: Bitmap): Bitmap {
@@ -346,7 +346,14 @@ class PhoneAccessibilityService : AccessibilityService() {
         return elements
     }
 
-    private fun showStatusPill() {
+    private fun removeCapturePill() {
+        capturePill?.let { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(it) }
+        capturePill = null
+    }
+
+    /** Shown only after "Capture another screen"; one capture, then back to the app. */
+    private fun showCapturePill() {
+        if (capturePill != null) return
         val windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         val pill = TextView(this).apply {
             text = getString(R.string.accessibility_overlay_status)
@@ -359,7 +366,12 @@ class PhoneAccessibilityService : AccessibilityService() {
                 val requestId = ScreenObservationRepository.beginCapture()
                 if (requestId != null) {
                     captureCurrentScreen {
+                        removeCapturePill()
                         ScreenObservationRepository.completeCapture(requestId, it)
+                        startActivity(
+                            Intent(this@PhoneAccessibilityService, MainActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                        )
                     }
                 }
             }
@@ -376,7 +388,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             y = 12
         }
         windowManager.addView(pill, params)
-        statusPill = pill
+        capturePill = pill
     }
 
     companion object {
@@ -389,10 +401,16 @@ class PhoneAccessibilityService : AccessibilityService() {
         @Volatile
         private var connectedService: WeakReference<PhoneAccessibilityService>? = null
 
-        fun captureScreen(callback: (Result<ScreenObservation>) -> Unit): Boolean {
+        /** Returns false when the service is not connected or a task is running. */
+        fun offerCapture(): Boolean {
             val service = connectedService?.get() ?: return false
-            service.captureCurrentScreen(callback)
+            if (service.run?.isActive == true) return false
+            service.showCapturePill()
             return true
+        }
+
+        fun withdrawCapture() {
+            connectedService?.get()?.removeCapturePill()
         }
 
         /** Returns false when the service is not connected or a task is already running. */
