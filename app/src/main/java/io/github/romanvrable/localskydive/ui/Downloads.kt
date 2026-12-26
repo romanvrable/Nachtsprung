@@ -62,16 +62,18 @@ internal fun DownloadRow(kind: ModelKind) {
     val state = downloads.getValue(kind)
     val installed = rememberInstalled(kind)
     var confirmMetered by rememberSaveable { mutableStateOf(false) }
+    var allowMetered by rememberSaveable { mutableStateOf(false) }
 
     // The download runs with or without the permission; it only hides the notification.
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { ModelDownloads.start(context, kind) }
-    fun start() {
+    ) { ModelDownloads.start(context, kind, allowMetered) }
+    fun start(metered: Boolean) {
+        allowMetered = metered
         if (Build.VERSION.SDK_INT >= 33) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            ModelDownloads.start(context, kind)
+            ModelDownloads.start(context, kind, metered)
         }
     }
 
@@ -121,7 +123,7 @@ internal fun DownloadRow(kind: ModelKind) {
         Button(
             onClick = {
                 val network = context.getSystemService(ConnectivityManager::class.java)
-                if (network.isActiveNetworkMetered) confirmMetered = true else start()
+                if (network.isActiveNetworkMetered) confirmMetered = true else start(false)
             },
         ) {
             Text(
@@ -141,7 +143,7 @@ internal fun DownloadRow(kind: ModelKind) {
             title = { Text(stringResource(R.string.metered_title)) },
             text = { Text(stringResource(R.string.metered_text, formatBytes(kind.totalBytes))) },
             confirmButton = {
-                TextButton(onClick = { confirmMetered = false; start() }) {
+                TextButton(onClick = { confirmMetered = false; start(true) }) {
                     Text(stringResource(R.string.metered_confirm))
                 }
             },

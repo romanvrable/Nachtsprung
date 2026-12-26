@@ -23,7 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
@@ -41,6 +40,7 @@ import io.github.romanvrable.localskydive.MainActivity
 import io.github.romanvrable.localskydive.PhoneControl
 import io.github.romanvrable.localskydive.R
 import io.github.romanvrable.localskydive.agent.AgentRunStore
+import io.github.romanvrable.localskydive.ui.NachtsprungTheme
 import io.github.romanvrable.localskydive.ui.RunningTask
 import io.github.romanvrable.localskydive.ui.TaskComposer
 import io.github.romanvrable.localskydive.ui.VoiceInput
@@ -58,10 +58,10 @@ class ComposerActivity : ComponentActivity() {
             openApp()
             return
         }
-        // Light status icons over the dimmed app, dark navigation icons over the sheet.
+        // Light status icons over the dimmed app; navigation icons match the sheet.
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(
+            navigationBarStyle = SystemBarStyle.auto(
                 android.graphics.Color.TRANSPARENT,
                 android.graphics.Color.TRANSPARENT,
             ),
@@ -70,7 +70,7 @@ class ComposerActivity : ComponentActivity() {
         setContent {
             val run by AgentRunStore.state.collectAsState()
             val screenReady = rememberInstalled(ModelKind.SCREEN)
-            MaterialTheme {
+            NachtsprungTheme {
                 Box(
                     modifier = Modifier.fillMaxSize()
                         .background(Color.Black.copy(alpha = 0.4f))

@@ -57,6 +57,17 @@ class UxLogicTest {
     }
 
     @Test
+    fun backNeverReturnsToPhoneControlThatIsAlreadyOn() {
+        fun back(step: SetupStep, enabled: Boolean, repairing: Boolean = false) =
+            previousSetupStep(step, controlEdition = true, controlEnabled = enabled, repairing = repairing)
+
+        assertNull(back(SetupStep.WELCOME, enabled = false))
+        assertEquals(SetupStep.PHONE_CONTROL, back(SetupStep.DOWNLOAD, enabled = false))
+        assertEquals(SetupStep.WELCOME, back(SetupStep.DOWNLOAD, enabled = true))
+        assertEquals(SetupStep.DONE, back(SetupStep.PHONE_CONTROL, enabled = false, repairing = true))
+    }
+
+    @Test
     fun setupResumesWhereItWasLeftAndSkipsWorkingInstalls() {
         assertEquals(SetupStep.WELCOME, firstSetupStep(null, working = false))
         assertEquals(SetupStep.DONE, firstSetupStep(null, working = true))

@@ -1,6 +1,7 @@
 <resources>
     <string name="accessibility_service_name">Nachtsprung phone control</string>
     <string name="accessibility_service_description">Lets Nachtsprung capture the screen when you ask and, only while a task you started is running, read on-screen labels and tap, type, scroll and press Back or Home for you. A Stop button stays on screen, risky steps ask first, and everything runs on this phone.</string>
+    <string name="agent_result_in_app">Finished. Open Nachtsprung to see the result.</string>
     <string name="accessibility_overlay_status">Capture this screen</string>
     <string name="accessibility_overlay_description">Capture this screen and return to Nachtsprung</string>
     <string name="screen_capture_unavailable">Phone control is not connected. Check Accessibility settings and try again.</string>

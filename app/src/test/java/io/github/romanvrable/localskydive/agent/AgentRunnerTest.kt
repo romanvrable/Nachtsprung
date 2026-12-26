@@ -2,6 +2,7 @@ package io.github.romanvrable.localskydive.agent
 
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -186,6 +187,30 @@ class AgentRunnerTest {
         assertTrue(outcome is AgentOutcome.Stopped)
         assertEquals(2, prompts.size)
         assertTrue(device.performed.isEmpty())
+    }
+
+    @Test
+    fun comparisonIgnoresWhatOurOwnPanelCovers() {
+        val panel = ScreenArea(500, 300, 1080, 600)
+        fun picture(changedRows: IntRange, covered: ScreenArea? = null) = ScreenCapture(
+            ByteArray(1),
+            1080,
+            2400,
+            APP,
+            setOf(APP),
+            // Cells are 10 px, so rows 35 to 50 lie inside the panel and row 100 below it.
+            ByteArray(ScreenCapture.THUMBNAIL_WIDTH * 240) { index ->
+                val inside = index / ScreenCapture.THUMBNAIL_WIDTH in changedRows &&
+                    index % ScreenCapture.THUMBNAIL_WIDTH >= 60
+                if (inside) 200.toByte() else 0
+            },
+            covered,
+        )
+        val before = picture(IntRange.EMPTY)
+
+        assertTrue(picture(35..50, panel).looksLike(before))
+        assertFalse(picture(35..50).looksLike(before))
+        assertFalse(picture(100..100, panel).looksLike(before))
     }
 
     private companion object {

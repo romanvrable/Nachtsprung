@@ -19,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.romanvrable.localskydive.R
 import io.github.romanvrable.localskydive.agent.Approval
+import io.github.romanvrable.localskydive.agent.ScreenArea
 import io.github.romanvrable.localskydive.ui.RunProgress
 import kotlin.coroutines.resume
 import kotlinx.coroutines.delay
@@ -82,6 +83,8 @@ internal class AgentOverlay(
         background = GradientDrawable().apply {
             setColor(0xEE202124.toInt())
             cornerRadius = dp(20).toFloat()
+            // Keeps the panel visible over dark apps.
+            setStroke(dp(1), 0x40FFFFFF)
         }
         setPadding(dp(16), dp(10), dp(8), dp(10))
         addView(texts)
@@ -119,7 +122,23 @@ internal class AgentOverlay(
         keepScreenOn(false)
         clock.removeCallbacks(tick)
         removeMarkers()
-        show(Mode.FINISHED, result, R.string.agent_close, ::detach)
+        val text = if (service.isLockedOrOff()) service.getString(R.string.agent_result_in_app) else result
+        show(Mode.FINISHED, text, R.string.agent_close, ::detach)
+    }
+
+    /** Accessibility overlays also show over the lock screen, so results do not stay up there. */
+    fun concealResult() {
+        if (attached && mode == Mode.FINISHED) {
+            show(Mode.FINISHED, service.getString(R.string.agent_result_in_app), R.string.agent_close, ::detach)
+        }
+    }
+
+    /** Where the panel is on screen, or null while it is off screen. */
+    fun area(): ScreenArea? {
+        if (!attached) return null
+        val at = IntArray(2)
+        panel.getLocationOnScreen(at)
+        return ScreenArea(at[0], at[1], at[0] + panel.width, at[1] + panel.height)
     }
 
     /** Waits for the user, marking where the step would act. */

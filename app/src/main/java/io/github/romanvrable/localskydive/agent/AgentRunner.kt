@@ -4,6 +4,16 @@ import kotlin.coroutines.coroutineContext
 import kotlin.math.abs
 import kotlinx.coroutines.ensureActive
 
+/** A rectangle of the screen, in its pixels. */
+internal data class ScreenArea(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    fun union(other: ScreenArea) = ScreenArea(
+        minOf(left, other.left),
+        minOf(top, other.top),
+        maxOf(right, other.right),
+        maxOf(bottom, other.bottom),
+    )
+}
+
 internal class ScreenCapture(
     val jpeg: ByteArray,
     val width: Int,
@@ -13,6 +23,8 @@ internal class ScreenCapture(
     val visiblePackages: Set<String>,
     /** Grayscale thumbnail [THUMBNAIL_WIDTH] pixels wide, to notice what changed. */
     val thumbnail: ByteArray,
+    /** Where our own run panel was in the picture; comparisons leave it out. */
+    val covered: ScreenArea? = null,
 ) {
     private val rows get() = thumbnail.size / THUMBNAIL_WIDTH
 
@@ -53,12 +65,24 @@ internal class ScreenCapture(
         var changed = 0
         for (row in rows) {
             for (column in columns) {
+                if (covers(column, row) || other.covers(column, row)) continue
                 val index = row * THUMBNAIL_WIDTH + column
                 val difference = (thumbnail[index].toInt() and 0xff) - (other.thumbnail[index].toInt() and 0xff)
                 if (abs(difference) > 16) changed++
             }
         }
         return changed
+    }
+
+    /** Whether a thumbnail cell, or one next to it that downscaling blends in, is covered. */
+    private fun covers(column: Int, row: Int): Boolean {
+        val area = covered ?: return false
+        val cellWidth = width / THUMBNAIL_WIDTH
+        val cellHeight = height / rows
+        val x = column * width / THUMBNAIL_WIDTH
+        val y = row * height / rows
+        return x + 2 * cellWidth > area.left && x - cellWidth < area.right &&
+            y + 2 * cellHeight > area.top && y - cellHeight < area.bottom
     }
 
     companion object {

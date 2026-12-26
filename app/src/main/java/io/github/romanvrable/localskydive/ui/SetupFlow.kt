@@ -13,6 +13,19 @@ internal fun nextSetupStep(step: SetupStep, controlEdition: Boolean): SetupStep 
     return if (next == SetupStep.PHONE_CONTROL && !controlEdition) SetupStep.DOWNLOAD else next
 }
 
+/** Where Back goes from [step], or null to leave the app. A repair goes back home. */
+internal fun previousSetupStep(
+    step: SetupStep,
+    controlEdition: Boolean,
+    controlEnabled: Boolean,
+    repairing: Boolean,
+): SetupStep? {
+    if (repairing) return SetupStep.DONE
+    // Going back to phone control that is already on would only jump forward again.
+    return SetupStep.entries.take(step.ordinal)
+        .lastOrNull { it != SetupStep.PHONE_CONTROL || controlEdition && !controlEnabled }
+}
+
 /** Where setup opens. Updates from an install that already works skip it. */
 internal fun firstSetupStep(saved: String?, working: Boolean): SetupStep =
     SetupStep.entries.firstOrNull { it.name == saved }
@@ -22,7 +35,9 @@ internal fun firstSetupStep(saved: String?, working: Boolean): SetupStep =
 internal class SetupProgress(context: Context, working: Boolean) {
     private val preferences = context.getSharedPreferences("setup", Context.MODE_PRIVATE)
     private var current by mutableStateOf(
-        firstSetupStep(preferences.getString("step", null), working),
+        firstSetupStep(preferences.getString("step", null), working).also {
+            if (it == SetupStep.DONE) save(it)
+        },
     )
     private var tried by mutableStateOf(preferences.getBoolean("tried_accessibility", false))
 
@@ -33,8 +48,11 @@ internal class SetupProgress(context: Context, working: Boolean) {
         get() = current
         set(value) {
             current = value
-            preferences.edit().putString("step", value.name).apply()
+            // A repair abandoned halfway should reopen on the home screen, not in setup.
+            if (!repairing) save(value)
         }
+
+    private fun save(step: SetupStep) = preferences.edit().putString("step", step.name).apply()
 
     /** Whether the Accessibility switch was already tried, so restricted-settings help applies. */
     var triedAccessibility: Boolean

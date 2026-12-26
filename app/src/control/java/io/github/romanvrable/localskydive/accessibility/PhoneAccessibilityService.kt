@@ -64,7 +64,10 @@ class PhoneAccessibilityService : AccessibilityService() {
     var lastScreenEvent = 0L
         private set
     private val screenOff = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) = stopRun()
+        override fun onReceive(context: Context?, intent: Intent?) {
+            stopRun()
+            overlay?.concealResult()
+        }
     }
 
     override fun onServiceConnected() {

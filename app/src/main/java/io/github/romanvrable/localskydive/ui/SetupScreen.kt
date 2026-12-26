@@ -45,16 +45,19 @@ internal fun SetupScreen(
     fun next() {
         progress.step = nextSetupStep(progress.step, controlEdition)
     }
+    // A repair only switches phone control on again, then returns home.
+    fun leavePhoneControl() {
+        if (progress.repairing) progress.step = SetupStep.DONE else next()
+    }
     LaunchedEffect(step, controlEnabled) {
-        if (step == SetupStep.PHONE_CONTROL && controlEnabled) {
-            if (progress.repairing) progress.step = SetupStep.DONE else next()
-        }
+        if (step == SetupStep.PHONE_CONTROL && controlEnabled) leavePhoneControl()
     }
     val steps = SetupStep.entries.filter {
         it != SetupStep.DONE && (controlEdition || it != SetupStep.PHONE_CONTROL)
     }
     val index = steps.indexOf(step)
-    BackHandler(enabled = index > 0) { progress.step = steps[index - 1] }
+    val previous = previousSetupStep(step, controlEdition, controlEnabled, progress.repairing)
+    BackHandler(enabled = previous != null) { previous?.let { progress.step = it } }
 
     Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
         // Each step starts at the top.
@@ -71,14 +74,14 @@ internal fun SetupScreen(
                 when (step) {
                     SetupStep.WELCOME -> Welcome(controlEdition, ::next) { progress.step = SetupStep.DONE }
                     SetupStep.PHONE_CONTROL ->
-                        PhoneControlStep(progress, onOpenAccessibility, onOpenAppInfo, ::next)
+                        PhoneControlStep(progress, onOpenAccessibility, onOpenAppInfo, ::leavePhoneControl)
                     SetupStep.DOWNLOAD -> DownloadStep(::next)
                     SetupStep.EXTRAS -> Extras(assistant, ::next)
                     SetupStep.FIRST_TASK -> FirstTask(controlEdition, onUseTask) { progress.step = SetupStep.DONE }
                     SetupStep.DONE -> Unit
                 }
-                if (index > 0) {
-                    TextButton(onClick = { progress.step = steps[index - 1] }) {
+                if (previous != null) {
+                    TextButton(onClick = { progress.step = previous }) {
                         Text(stringResource(R.string.back))
                     }
                 }

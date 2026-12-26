@@ -25,6 +25,7 @@ import io.github.romanvrable.localskydive.assistant.AssistantSetup
 import io.github.romanvrable.localskydive.assistant.ModelKind
 import io.github.romanvrable.localskydive.ui.HomeActions
 import io.github.romanvrable.localskydive.ui.HomeScreen
+import io.github.romanvrable.localskydive.ui.NachtsprungTheme
 import io.github.romanvrable.localskydive.ui.ScreenQuestion
 import io.github.romanvrable.localskydive.ui.SetupProgress
 import io.github.romanvrable.localskydive.ui.SetupScreen
@@ -40,8 +41,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // The app is always light, so the bar icons stay dark even in system dark mode.
-        val bars = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        val bars = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         val preferences = ViewModelProvider(this)[AssistantPreferencesViewModel::class.java]
         val setup = SetupProgress(
@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val observation by ScreenObservationRepository.observation.collectAsState()
             LaunchedEffect(observation) { question.forget(observation) }
-            MaterialTheme {
+            NachtsprungTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,

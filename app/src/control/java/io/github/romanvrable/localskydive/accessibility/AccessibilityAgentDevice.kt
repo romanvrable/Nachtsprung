@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityService.ScreenshotResult
 import android.accessibilityservice.AccessibilityService.TakeScreenshotCallback
 import android.accessibilityservice.GestureDescription
 import android.app.KeyguardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -24,6 +25,7 @@ import io.github.romanvrable.localskydive.agent.ActionTarget
 import io.github.romanvrable.localskydive.agent.AgentAction
 import io.github.romanvrable.localskydive.agent.AgentDevice
 import io.github.romanvrable.localskydive.agent.Approval
+import io.github.romanvrable.localskydive.agent.ScreenArea
 import io.github.romanvrable.localskydive.agent.ScreenCapture
 import io.github.romanvrable.localskydive.agent.ScreenPoint
 import io.github.romanvrable.localskydive.agent.ScrollDirection
@@ -37,6 +39,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
+/** Whether the screen is off or locked, where nothing private should show. */
+internal fun Context.isLockedOrOff(): Boolean =
+    getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
+        !getSystemService(PowerManager::class.java).isInteractive
+
 /** Operates the phone for one task through the Accessibility service. */
 internal class AccessibilityAgentDevice(
     private val service: PhoneAccessibilityService,
@@ -45,12 +52,11 @@ internal class AccessibilityAgentDevice(
     private var lastScreenshot = 0L
 
     private companion object {
-        const val SKIPPED_TOP = 15
+        /** Percent of the screen height holding the status bar, whose clock and icons change. */
+        const val STATUS_BAR = 8
     }
 
-    override fun isLocked(): Boolean =
-        service.getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
-            !service.getSystemService(PowerManager::class.java).isInteractive
+    override fun isLocked(): Boolean = service.isLockedOrOff()
 
     override suspend fun capture(): ScreenCapture = withContext(Dispatchers.Main) {
         overlay.hidden { captureShown() }
@@ -69,8 +75,11 @@ internal class AccessibilityAgentDevice(
         // Accessibility screenshots must be at least 333 ms apart.
         delay(lastScreenshot + 400 - SystemClock.uptimeMillis())
         lastScreenshot = SystemClock.uptimeMillis()
+        val areaBefore = overlay.area()
         val screenshot = screenshot()
-        return withContext(Dispatchers.Default) { encode(screenshot, packageName, visible) }
+        // The panel can resize while the picture is taken, so leave out both.
+        val covered = listOfNotNull(areaBefore, overlay.area()).reduceOrNull(ScreenArea::union)
+        return withContext(Dispatchers.Default) { encode(screenshot, packageName, visible, covered) }
     }
 
     override suspend fun target(action: AgentAction, screen: ScreenCapture): ActionTarget =
@@ -167,14 +176,14 @@ internal class AccessibilityAgentDevice(
 
     /**
      * Compares pictures, because a slow app can take seconds to react without any event. The
-     * top of the screen holds the run panel and status bar, so it is left out; Stop stays usable.
+     * run panel stays up so Stop stays usable; comparisons leave it and the status bar out.
      */
     override suspend fun settle(before: ScreenCapture, patienceMillis: Long) = withContext(Dispatchers.Main) {
         val started = SystemClock.uptimeMillis()
         fun elapsed() = SystemClock.uptimeMillis() - started
         delay(700)
         var last = captureShown()
-        while (elapsed() < patienceMillis && last.looksLike(before, SKIPPED_TOP)) {
+        while (elapsed() < patienceMillis && last.looksLike(before, STATUS_BAR)) {
             delay(500)
             last = captureShown()
         }
@@ -182,7 +191,7 @@ internal class AccessibilityAgentDevice(
         while (elapsed() < patienceMillis + 6_000) {
             delay(500)
             val next = captureShown()
-            val still = next.looksLike(last, SKIPPED_TOP) &&
+            val still = next.looksLike(last, STATUS_BAR) &&
                 SystemClock.uptimeMillis() - service.lastScreenEvent > 500
             last = next
             if (still) break
@@ -477,7 +486,12 @@ internal class AccessibilityAgentDevice(
         )
     }
 
-    private fun encode(screenshot: ScreenshotResult, packageName: String?, visible: Set<String>): ScreenCapture {
+    private fun encode(
+        screenshot: ScreenshotResult,
+        packageName: String?,
+        visible: Set<String>,
+        covered: ScreenArea?,
+    ): ScreenCapture {
         val buffer = screenshot.hardwareBuffer
         try {
             val hardware = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
@@ -498,7 +512,7 @@ internal class AccessibilityAgentDevice(
             if (scaled !== software) scaled.recycle()
             val thumbnail = thumbnail(software)
             software.recycle()
-            return ScreenCapture(jpeg, width, height, packageName, visible, thumbnail)
+            return ScreenCapture(jpeg, width, height, packageName, visible, thumbnail, covered)
         } finally {
             buffer.close()
         }

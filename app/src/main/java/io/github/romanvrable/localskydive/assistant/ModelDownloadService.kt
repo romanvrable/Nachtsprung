@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -73,9 +74,13 @@ internal object ModelDownloads {
     fun update(kind: ModelKind, change: (DownloadState) -> DownloadState) =
         mutableState.update { it + (kind to change(it.getValue(kind))) }
 
-    fun start(context: Context, kind: ModelKind) {
+    /** [allowMetered] is set once the user agreed to use mobile data for this download. */
+    fun start(context: Context, kind: ModelKind, allowMetered: Boolean) {
         update(kind) { it.copy(phase = DownloadPhase.QUEUED, message = "") }
-        context.startForegroundService(ModelDownloadService.intent(context, ModelDownloadService.START, kind))
+        context.startForegroundService(
+            ModelDownloadService.intent(context, ModelDownloadService.START, kind)
+                .putExtra(ModelDownloadService.ALLOW_METERED, allowMetered),
+        )
     }
 
     fun pause(context: Context, kind: ModelKind) {
@@ -87,6 +92,7 @@ internal object ModelDownloads {
 class ModelDownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val jobs = mutableMapOf<ModelKind, Job>()
+    private val meteredAllowed = mutableSetOf<ModelKind>()
     private val oneAtATime = Mutex()
     private var wakeLock: PowerManager.WakeLock? = null
     private var latestStartId = 0
@@ -118,6 +124,7 @@ class ModelDownloadService : Service() {
             } else {
                 startForeground(PROGRESS_ID, notification)
             }
+            if (intent.getBooleanExtra(ALLOW_METERED, false)) meteredAllowed += kind else meteredAllowed -= kind
             if (jobs[kind]?.isActive != true) {
                 // Lazy, so the job is registered before it can finish.
                 val job = scope.launch(start = CoroutineStart.LAZY) { download(kind) }
@@ -166,6 +173,15 @@ class ModelDownloadService : Service() {
         var failures = 0
         var furthest = 0L
         while (true) {
+            // Wi-Fi can drop mid-download; never continue on mobile data unasked.
+            if (kind !in meteredAllowed && onMeteredNetwork()) {
+                val message = getString(R.string.download_paused_metered)
+                ModelDownloads.update(kind) {
+                    it.copy(phase = DownloadPhase.PAUSED, etaSeconds = null, message = message)
+                }
+                announce(kind, message)
+                return@withLock
+            }
             val eta = EtaEstimator()
             var shownAt = 0L
             val report: suspend (ModelDownloadProgress) -> Unit = { progress ->
@@ -217,8 +233,17 @@ class ModelDownloadService : Service() {
                     it.copy(etaSeconds = null, message = getString(R.string.download_retrying))
                 }
                 delay(5_000L * failures)
+            } catch (error: Exception) {
+                fail(kind, getString(R.string.download_failed, error.message.orEmpty()))
+                return@withLock
             }
         }
+    }
+
+    private fun onMeteredNetwork(): Boolean {
+        val network = getSystemService(ConnectivityManager::class.java)
+        // With no network at all, the attempt just fails and is retried.
+        return network.activeNetwork != null && network.isActiveNetworkMetered
     }
 
     private fun fail(kind: ModelKind, message: String) {
@@ -274,6 +299,7 @@ class ModelDownloadService : Service() {
     internal companion object {
         const val START = "io.github.romanvrable.localskydive.DOWNLOAD"
         const val PAUSE = "io.github.romanvrable.localskydive.PAUSE_DOWNLOAD"
+        const val ALLOW_METERED = "allow_metered"
         private const val KIND = "kind"
         private const val CHANNEL = "downloads"
         private const val PROGRESS_ID = 1
