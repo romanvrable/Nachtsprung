@@ -54,8 +54,15 @@ class SicoProtocolTest {
             "<tool_call>{\"action_type\":\"scroll\",\"direction\":\"sideways\"}</tool_call>",
             "<tool_call>{\"action_type\":\"shell\",\"text\":\"rm\"}</tool_call>",
             "<tool_call>{broken</tool_call>",
+            "<tool_call>{\"action_type\":\"wait\"}</tool_call><tool_call>{\"action_type\":\"wait\"}</tool_call>",
         )) {
-            assertThrows(reply, IllegalArgumentException::class.java) { SicoProtocol.parseReply(reply) }
+            assertThrows(reply, IllegalArgumentException::class.java) {
+                SicoProtocol.parseReply("</think>$reply")
+            }
+        }
+        // Reasoning cut off by the token limit must not run a tool call it was quoting.
+        assertThrows(IllegalArgumentException::class.java) {
+            SicoProtocol.parseReply("The page says <tool_call>{\"action_type\":\"navigate_home\"}</tool_call>")
         }
     }
 }

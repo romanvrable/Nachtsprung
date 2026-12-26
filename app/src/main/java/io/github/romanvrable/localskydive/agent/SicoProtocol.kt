@@ -24,13 +24,14 @@ internal object SicoProtocol {
 
     /** Reads the step summary and action, or throws [IllegalArgumentException]. */
     fun parseReply(reply: String): SicoReply {
+        // Without the end of the reasoning, a tool call quoted inside it would look like the answer.
+        require(reply.contains("</think>")) { "Sico's reasoning did not finish" }
         val text = reply.substringAfterLast("</think>")
         val summary = summaryPattern.find(text)?.groupValues?.get(1)?.trim().orEmpty()
-        val call = requireNotNull(toolCallPattern.find(text)?.groupValues?.get(1)) {
-            "Sico did not return an action"
-        }
+        val calls = toolCallPattern.findAll(text).toList()
+        require(calls.size == 1) { "Sico did not return exactly one action" }
         return try {
-            SicoReply(summary, action(JSONObject(call.trim())))
+            SicoReply(summary, action(JSONObject(calls.single().groupValues[1].trim())))
         } catch (error: JSONException) {
             throw IllegalArgumentException("Sico returned a malformed action", error)
         }

@@ -25,6 +25,7 @@ import io.github.romanvrable.localskydive.R
 import io.github.romanvrable.localskydive.agent.AgentOutcome
 import io.github.romanvrable.localskydive.agent.AgentRunStore
 import io.github.romanvrable.localskydive.agent.AgentRunner
+import io.github.romanvrable.localskydive.agent.AgentSafetyPolicy
 import io.github.romanvrable.localskydive.agent.OpenAppRequest
 import io.github.romanvrable.localskydive.agent.ScreenElement
 import io.github.romanvrable.localskydive.agent.ScreenObservation
@@ -174,6 +175,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         }
         val name = OpenAppRequest.match(task, apps.keys) ?: return null
         val activity = apps.getValue(name).activityInfo
+        if (AgentSafetyPolicy.isSensitiveApp(activity.packageName)) return null
         return try {
             startActivity(
                 Intent(launcher)
@@ -258,13 +260,13 @@ class PhoneAccessibilityService : AccessibilityService() {
                             Result.failure(error)
                         } finally {
                             buffer.close()
-                            statusPill?.visibility = View.VISIBLE
+                            restoreStatusPill()
                         }
                         callback(result)
                     }
 
                     override fun onFailure(errorCode: Int) {
-                        statusPill?.visibility = View.VISIBLE
+                        restoreStatusPill()
                         callback(
                             Result.failure(
                                 IllegalStateException(
@@ -276,9 +278,14 @@ class PhoneAccessibilityService : AccessibilityService() {
                 },
             )
         } catch (error: RuntimeException) {
-            statusPill?.visibility = View.VISIBLE
+            restoreStatusPill()
             callback(Result.failure(error))
         }
+    }
+
+    /** The capture button stays off screen while a task runs, so it is never in its screenshots. */
+    private fun restoreStatusPill() {
+        if (run?.isActive != true) statusPill?.visibility = View.VISIBLE
     }
 
     private fun copyScreenshot(hardwareBitmap: Bitmap): Bitmap {

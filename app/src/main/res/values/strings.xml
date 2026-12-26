@@ -28,6 +28,7 @@
     <string name="control_start">Start task</string>
     <string name="control_not_connected">Phone control is not connected. Turn it off and on again in Accessibility settings.</string>
     <string name="agent_allow">Allow</string>
+    <string name="agent_skip">Skip</string>
     <string name="agent_stop">Stop</string>
     <string name="agent_close">Close</string>
 </resources>

@@ -7,13 +7,15 @@ import org.junit.Test
 
 class AgentRunnerTest {
     private class FakeDevice(
-        var targetOf: (AgentAction) -> ActionTarget = { ActionTarget(APP, listOf("Settings")) },
-        val approve: Boolean = false,
-        /** Screen contents after each performed action. */
-        val screenAfter: (Int) -> Byte = { it.toByte() },
+        var targetOf: (AgentAction) -> ActionTarget = { ActionTarget(APP, labels = listOf("Settings")) },
+        val approval: Approval = Approval.STOP,
+        /** The grey level of the screen, by number of captures taken and actions performed. */
+        val screen: (captures: Int, performed: Int) -> Int = { _, performed -> performed * 40 },
+        val visible: Set<String> = setOf(APP),
     ) : AgentDevice {
         val performed = mutableListOf<AgentAction>()
         val questions = mutableListOf<String>()
+        private var captures = 0
 
         override fun isLocked() = false
         override suspend fun capture() = ScreenCapture(
@@ -21,17 +23,18 @@ class AgentRunnerTest {
             1080,
             2400,
             APP,
-            ByteArray(100) { (screenAfter(performed.size) * 40).toByte() },
-        )
+            visible,
+            ByteArray(ScreenCapture.THUMBNAIL_WIDTH * 240) { screen(captures, performed.size).toByte() },
+        ).also { captures++ }
         override suspend fun target(action: AgentAction, screen: ScreenCapture) = targetOf(action)
         override suspend fun perform(action: AgentAction, screen: ScreenCapture): String? {
             performed += action
             return null
         }
         override suspend fun settle() = Unit
-        override suspend fun confirm(question: String): Boolean {
+        override suspend fun confirm(question: String, action: AgentAction, screen: ScreenCapture): Approval {
             questions += question
-            return approve
+            return approval
         }
     }
 
@@ -74,26 +77,62 @@ class AgentRunnerTest {
     }
 
     @Test
-    fun declinedConfirmationStopsWithoutActing() {
-        val device = FakeDevice(targetOf = { ActionTarget(APP, listOf("Send")) })
+    fun stoppingAtAnApprovalActsOnNothing() {
+        val device = FakeDevice(targetOf = { ActionTarget(APP, labels = listOf("Send")) })
         val (outcome, _) = run(device, listOf(reply("Send it.", tap)))
         assertTrue(outcome is AgentOutcome.Stopped)
         assertTrue(device.performed.isEmpty())
     }
 
     @Test
-    fun doesNotActWhenTheScreenChangedWhileThinking() {
+    fun skippingAStepTellsTheModelAndContinues() {
+        val device = FakeDevice(
+            targetOf = { ActionTarget(APP, labels = listOf("Delete")) },
+            approval = Approval.SKIP,
+        )
+        val (outcome, prompts) = run(device, listOf(reply("Delete it.", tap), reply("Done.", done)))
+        assertEquals(AgentOutcome.Completed("Done."), outcome)
+        assertTrue(device.performed.isEmpty())
+        assertTrue(prompts[1], prompts[1].contains("Delete it. (the user declined this step"))
+    }
+
+    @Test
+    fun doesNotActWhenAnotherAppAppeared() {
         var checks = 0
         val device = FakeDevice(targetOf = {
-            if (checks++ == 0) ActionTarget("com.example.dialog") else ActionTarget(APP, listOf("Settings"))
+            if (checks++ == 0) ActionTarget("com.example.dialog") else ActionTarget(APP, labels = listOf("Wi-Fi"))
         })
-        run(device, listOf(reply("Tap.", tap), reply("Tap again.", tap), reply("Done.", done)))
-        assertEquals(1, device.performed.size)
+        run(device, listOf(reply("Tap.", tap), reply("Done.", done)))
+        assertTrue(device.performed.isEmpty())
+    }
+
+    @Test
+    fun doesNotActWhenTheScreenChangedUnderTheTapWhileThinking() {
+        // The list scrolls between the first capture and the check just before tapping.
+        val device = FakeDevice(screen = { captures, _ -> if (captures == 1) 200 else 0 })
+        run(device, listOf(reply("Tap.", tap), reply("Done.", done)))
+        assertTrue(device.performed.isEmpty())
+    }
+
+    @Test
+    fun givesUpWhenTheScreenKeepsChanging() {
+        val device = FakeDevice(screen = { captures, _ -> captures * 40 % 256 })
+        val (outcome, _) = run(device, listOf(reply("Tap.", tap)))
+        assertEquals(AgentOutcome.Stopped("The screen keeps changing"), outcome)
+        assertTrue(device.performed.isEmpty())
+    }
+
+    @Test
+    fun neverShowsTheModelABankingOrPasswordScreen() {
+        val device = FakeDevice(visible = setOf(APP, "com.x8bit.bitwarden"))
+        val (outcome, prompts) = run(device, listOf(reply("Tap.", tap)))
+        assertTrue(outcome is AgentOutcome.Stopped)
+        assertTrue(prompts.isEmpty())
     }
 
     @Test
     fun tellsTheModelWhenItsStepChangedNothingAndGivesUp() {
-        val device = FakeDevice(screenAfter = { 0 })
+        val device = FakeDevice(screen = { _, _ -> 0 })
         val replies = (1..5).map {
             reply("Tap $it.", """{"action_type":"click","coordinate":[${it * 100},100]}""")
         }
@@ -107,7 +146,7 @@ class AgentRunnerTest {
     fun showsTheTypedTextWhenAskingToSend() {
         val device = FakeDevice(
             targetOf = { action ->
-                ActionTarget(APP, listOf(if (action is AgentAction.Click) "Send" else "Message"))
+                ActionTarget(APP, labels = listOf(if (action is AgentAction.Click) "Send" else "Message"))
             },
         )
         run(

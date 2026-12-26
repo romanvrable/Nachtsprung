@@ -5,10 +5,18 @@ internal enum class SubmitKind { SEND, HARMLESS, UNKNOWN }
 
 /** What the device knows about the screen element an action would touch. */
 internal data class ActionTarget(
+    /** The active app. */
     val packageName: String?,
+    /** Apps owning the windows where the action lands. */
+    val touchedPackages: Set<String> = setOfNotNull(packageName),
+    /** False if a window or element there could not be read completely. */
+    val readable: Boolean = true,
     val labels: List<String> = emptyList(),
     val isPassword: Boolean = false,
+    val isToggle: Boolean = false,
     val submit: SubmitKind = SubmitKind.UNKNOWN,
+    /** Window and bounds, so a decision or approval applies only to the same element. */
+    val element: String = "",
 )
 
 internal sealed interface SafetyDecision {
@@ -22,40 +30,78 @@ internal sealed interface SafetyDecision {
  * steer the model, so these checks use only the element actually about to be touched.
  */
 internal object AgentSafetyPolicy {
-    private val blockedPackages = setOf(
-        "io.github.romanvrable.localskydive",
+    private const val OWN_PACKAGE = "io.github.romanvrable.localskydive"
+    private const val SETTINGS = "com.android.settings"
+
+    private val sensitiveApps = setOf(
         "com.x8bit.bitwarden",
         "com.onepassword.android",
         "com.lastpass.lpandroid",
+        "com.dashlane",
+        "io.enpass.app",
+        "com.callpod.android_apps.keeper",
+        "com.nordpass.android.app.password.manager",
+        "proton.android.pass",
+        "keepass2android.keepass2android",
+        "com.kunzisoft.keepass.free",
         "com.azure.authenticator",
         "com.google.android.apps.authenticator2",
+        "com.beemdevelopment.aegis",
         "com.google.android.apps.walletnfcrel",
+        "com.google.android.apps.nbu.paisa.user",
         "com.samsung.android.spay",
+        "com.samsung.android.samsungpass",
         "com.paypal.android.p2pmobile",
         "com.revolut.revolut",
         "de.number26.android",
         "at.erstebank.george",
     )
+    private val sensitiveName = Regex("bank|wallet|keepass|password|authenticator", RegexOption.IGNORE_CASE)
+
+    /** Dialogs that grant permissions or install software, and system toggles. */
+    private val systemSurfaces = setOf(
+        "com.android.systemui",
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+        "com.android.packageinstaller",
+        "com.google.android.packageinstaller",
+    )
 
     private val payment = words(
         "pay", "payment", "payments", "buy", "purchase", "checkout", "place order", "order now",
-        "confirm order", "send money", "transfer money", "subscribe", "bezahlen", "zahlung",
-        "kaufen", "bestellen", "bestellung aufgeben", "zur kasse", "überweisen", "abonnieren",
+        "confirm order", "send money", "transfer money", "subscribe", "donate", "bezahlen", "zahlen",
+        "zahlung", "kaufen", "bestellen", "bestellung aufgeben", "zur kasse", "überweisen",
+        "überweisung", "abonnieren", "spenden",
     )
 
     private val consequential = words(
-        "send", "senden", "delete", "löschen", "remove", "entfernen", "erase", "discard",
-        "verwerfen", "post", "posten", "publish", "veröffentlichen", "share", "teilen", "submit",
-        "absenden", "install", "installieren", "uninstall", "deinstallieren", "reset",
-        "zurücksetzen", "sign out", "log out", "abmelden", "call", "anrufen", "allow",
-        "zulassen", "erlauben", "accept", "akzeptieren", "agree", "zustimmen", "confirm",
-        "bestätigen", "unsubscribe", "abbestellen", "block", "blockieren",
+        "send", "senden", "delete", "löschen", "remove", "entfernen", "erase", "discard", "verwerfen",
+        "trash", "papierkorb", "archive", "archivieren", "clear all", "post", "posten", "publish",
+        "veröffentlichen", "share", "teilen", "submit", "absenden", "install", "installieren",
+        "uninstall", "deinstallieren", "reset", "zurücksetzen", "sign out", "log out", "abmelden",
+        "call", "anrufen", "allow", "zulassen", "erlauben", "while using the app", "only this time",
+        "bei nutzung der app", "nur dieses mal", "accept", "akzeptieren", "agree", "zustimmen",
+        "confirm", "bestätigen", "ok", "yes", "ja", "continue", "weiter", "turn on", "turn off",
+        "enable", "disable", "activate", "deactivate", "aktivieren", "deaktivieren", "einschalten",
+        "ausschalten", "unsubscribe", "abbestellen", "block", "blockieren", "report", "melden",
+        "leave", "verlassen", "book", "buchen", "reserve", "reservieren",
+    )
+
+    private val securitySetting = words(
+        "accessibility", "bedienungshilfen", "device admin", "geräteadministrator", "unknown apps",
+        "unbekannte apps", "developer options", "entwickleroptionen", "factory", "werkseinstellungen",
+        "screen lock", "bildschirmsperre", "password", "passwort", "fingerprint", "fingerabdruck",
+        "vpn", "certificate", "zertifikat", "security", "sicherheit", "permissions", "berechtigungen",
     )
 
     private val price = Regex(
         """\s*(?:[€$£]\s?\d+(?:[.,]\d{2})?|\d+(?:[.,]\d{2})?\s?(?:€|eur|usd))\s*""",
         RegexOption.IGNORE_CASE,
     )
+
+    /** Password, authenticator, banking and payment apps, which the agent does not even read. */
+    fun isSensitiveApp(packageName: String) =
+        packageName in sensitiveApps || sensitiveName.containsMatchIn(packageName)
 
     fun evaluate(action: AgentAction, target: ActionTarget): SafetyDecision {
         when (action) {
@@ -65,28 +111,34 @@ internal object AgentSafetyPolicy {
             -> return SafetyDecision.Allow
             else -> Unit
         }
-        if (target.packageName == null || target.packageName in blockedPackages) {
+        val packages = listOfNotNull(target.packageName) + target.touchedPackages
+        if (target.packageName == null || packages.any { it == OWN_PACKAGE || isSensitiveApp(it) }) {
             return SafetyDecision.Block("Nachtsprung does not operate this app")
         }
         return when (action) {
-            is AgentAction.InputText -> if (target.isPassword) {
-                SafetyDecision.Block("Nachtsprung never types into password fields")
-            } else {
-                SafetyDecision.Allow
+            is AgentAction.InputText -> when {
+                target.isPassword -> SafetyDecision.Block("Nachtsprung never types into password fields")
+                // A line break sends the message in many chat apps and runs commands in terminals.
+                action.text.any(Char::isISOControl) ->
+                    SafetyDecision.Confirm("Type several lines? In some apps that sends the text.")
+                target.touchedPackages.any(systemSurfaces::contains) ->
+                    SafetyDecision.Confirm("Type into a system dialog?")
+                else -> SafetyDecision.Allow
             }
             AgentAction.KeyboardEnter -> when {
                 target.submit == SubmitKind.HARMLESS && !target.isPassword -> SafetyDecision.Allow
                 target.submit == SubmitKind.SEND -> SafetyDecision.Confirm("Press Enter to send?")
                 else -> SafetyDecision.Confirm("Press Enter? It may send or submit something.")
             }
-            is AgentAction.Click, is AgentAction.DoubleTap, is AgentAction.LongPress ->
-                evaluateTouch(target, confirmUnlabeled = true)
-            is AgentAction.Drag -> evaluateTouch(target, confirmUnlabeled = false)
+            is AgentAction.Click, is AgentAction.DoubleTap, is AgentAction.LongPress,
+            // A short drag is a tap, and a long one can slide to pay or swipe to delete.
+            is AgentAction.Drag,
+            -> evaluateTouch(target)
             else -> SafetyDecision.Allow
         }
     }
 
-    private fun evaluateTouch(target: ActionTarget, confirmUnlabeled: Boolean): SafetyDecision {
+    private fun evaluateTouch(target: ActionTarget): SafetyDecision {
         val labels = target.labels.map(String::trim).filter(String::isNotEmpty)
         labels.firstOrNull(payment::containsMatchIn)?.let {
             return SafetyDecision.Block("Purchases and payments are left to you (“${it.take(40)}”)")
@@ -94,10 +146,17 @@ internal object AgentSafetyPolicy {
         labels.firstOrNull { consequential.containsMatchIn(it) || price.matches(it) }?.let {
             return SafetyDecision.Confirm("Tap “${it.take(60)}”?")
         }
-        if (labels.isEmpty() && confirmUnlabeled && !target.isPassword) {
-            return SafetyDecision.Confirm("Tap an element without a label?")
+        val name = labels.firstOrNull()?.take(60)
+        return when {
+            !target.readable -> SafetyDecision.Confirm("Tap something Nachtsprung cannot read fully?")
+            name == null && !target.isPassword -> SafetyDecision.Confirm("Tap an element without a label?")
+            target.touchedPackages.any(systemSurfaces::contains) ->
+                SafetyDecision.Confirm("Tap “$name” in a system panel?")
+            SETTINGS in target.touchedPackages &&
+                (target.isToggle || labels.any(securitySetting::containsMatchIn)) ->
+                SafetyDecision.Confirm("Change “$name” in Settings?")
+            else -> SafetyDecision.Allow
         }
-        return SafetyDecision.Allow
     }
 
     private fun words(vararg words: String) = Regex(

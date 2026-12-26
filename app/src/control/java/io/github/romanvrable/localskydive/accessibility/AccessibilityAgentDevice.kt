@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityService.ScreenshotResult
 import android.accessibilityservice.AccessibilityService.TakeScreenshotCallback
 import android.accessibilityservice.GestureDescription
 import android.app.KeyguardManager
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Path
@@ -22,6 +23,7 @@ import android.view.inputmethod.EditorInfo
 import io.github.romanvrable.localskydive.agent.ActionTarget
 import io.github.romanvrable.localskydive.agent.AgentAction
 import io.github.romanvrable.localskydive.agent.AgentDevice
+import io.github.romanvrable.localskydive.agent.Approval
 import io.github.romanvrable.localskydive.agent.ScreenCapture
 import io.github.romanvrable.localskydive.agent.ScreenPoint
 import io.github.romanvrable.localskydive.agent.ScrollDirection
@@ -54,8 +56,9 @@ internal class AccessibilityAgentDevice(
                 delay(500)
                 packageName = activePackage()
             }
+            val visible = appWindows().mapNotNullTo(mutableSetOf()) { it.root?.packageName?.toString() }
             val screenshot = screenshot()
-            withContext(Dispatchers.Default) { encode(screenshot, packageName) }
+            withContext(Dispatchers.Default) { encode(screenshot, packageName, visible) }
         }
     }
 
@@ -72,12 +75,32 @@ internal class AccessibilityAgentDevice(
                 is AgentAction.LongPress -> touch(action.point)
                 is AgentAction.Drag -> {
                     val from = touch(action.from)
-                    from.copy(labels = from.labels + touch(action.to).labels)
+                    val to = touch(action.to)
+                    ActionTarget(
+                        packageName,
+                        touchedPackages = from.touchedPackages + to.touchedPackages,
+                        readable = from.readable && to.readable,
+                        labels = from.labels + to.labels,
+                        isPassword = from.isPassword || to.isPassword,
+                        isToggle = from.isToggle || to.isToggle,
+                        element = "${from.element} ${to.element}",
+                    )
                 }
-                is AgentAction.InputText, AgentAction.KeyboardEnter -> ActionTarget(
+                is AgentAction.InputText, AgentAction.KeyboardEnter -> {
+                    val field = focusedField()
+                    ActionTarget(
+                        packageName,
+                        isPassword = field?.isPassword == true || editorIsPassword(),
+                        submit = submitKind(),
+                        element = field?.let { "${it.windowId}:${bounds(it).toShortString()}" }.orEmpty(),
+                    )
+                }
+                is AgentAction.Scroll -> ActionTarget(
                     packageName,
-                    isPassword = focusedField()?.isPassword == true || editorIsPassword(),
-                    submit = submitKind(),
+                    touchedPackages = setOfNotNull(
+                        packageName,
+                        windowAt(screen.width / 2, screen.height / 2)?.root?.packageName?.toString(),
+                    ),
                 )
                 else -> ActionTarget(packageName)
             }
@@ -86,6 +109,8 @@ internal class AccessibilityAgentDevice(
     override suspend fun perform(action: AgentAction, screen: ScreenCapture): String? =
         withContext(Dispatchers.Main) {
             val failed = "Android did not perform the gesture"
+            // Show where the gesture will go before making it.
+            touchPoints(action, screen).takeIf { it.isNotEmpty() }?.let { overlay.pointAt(it) }
             when (action) {
                 is AgentAction.Click -> touchGesture { tap(pixel(action.point, screen)) }
                 is AgentAction.DoubleTap -> touchGesture {
@@ -114,8 +139,18 @@ internal class AccessibilityAgentDevice(
             }
         }
 
-    override suspend fun confirm(question: String): Boolean =
-        withContext(Dispatchers.Main) { overlay.confirm(question) }
+    override suspend fun confirm(question: String, action: AgentAction, screen: ScreenCapture): Approval =
+        withContext(Dispatchers.Main) {
+            val marks = touchPoints(action, screen).ifEmpty {
+                focusedField()
+                    ?.takeIf { action is AgentAction.InputText || action == AgentAction.KeyboardEnter }
+                    ?.let { bounds(it) }
+                    ?.let { listOf(it.exactCenterX() to it.exactCenterY()) }
+                    .orEmpty()
+            }
+            val app = activePackage()?.let(::appName)
+            overlay.confirm(if (app != null) "$app: $question" else question, marks)
+        }
 
     /** Waits for the app's Accessibility events to go quiet rather than guessing a delay. */
     override suspend fun settle() {
@@ -132,6 +167,31 @@ internal class AccessibilityAgentDevice(
         if (overlay.hidden(block)) null else "Android did not perform the gesture"
 
     private fun activePackage(): String? = service.rootInActiveWindow?.packageName?.toString()
+
+    private fun appName(packageName: String): String? = try {
+        val packages = service.packageManager
+        packages.getApplicationInfo(packageName, 0).loadLabel(packages).toString()
+    } catch (error: PackageManager.NameNotFoundException) {
+        null
+    }
+
+    /** Windows other than our own overlay, topmost first. */
+    private fun appWindows(): List<AccessibilityWindowInfo> =
+        service.windows.filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
+
+    private fun windowAt(x: Int, y: Int): AccessibilityWindowInfo? =
+        appWindows().firstOrNull { window -> Rect().also(window::getBoundsInScreen).contains(x, y) }
+
+    private fun bounds(node: AccessibilityNodeInfo): Rect = Rect().also(node::getBoundsInScreen)
+
+    private fun touchPoints(action: AgentAction, screen: ScreenCapture): List<Pair<Float, Float>> =
+        when (action) {
+            is AgentAction.Click -> listOf(pixel(action.point, screen))
+            is AgentAction.DoubleTap -> listOf(pixel(action.point, screen))
+            is AgentAction.LongPress -> listOf(pixel(action.point, screen))
+            is AgentAction.Drag -> listOf(pixel(action.from, screen), pixel(action.to, screen))
+            else -> emptyList()
+        }
 
     private fun pixel(point: ScreenPoint, screen: ScreenCapture): Pair<Float, Float> =
         (point.x * screen.width / 1000f).coerceIn(0f, screen.width - 1f) to
@@ -250,9 +310,8 @@ internal class AccessibilityAgentDevice(
     private fun submitKind(): SubmitKind =
         when (editorInfo()?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)) {
             EditorInfo.IME_ACTION_SEND -> SubmitKind.SEND
-            EditorInfo.IME_ACTION_SEARCH, EditorInfo.IME_ACTION_GO,
-            EditorInfo.IME_ACTION_NEXT, EditorInfo.IME_ACTION_DONE,
-            -> SubmitKind.HARMLESS
+            // "Go" and "Done" often submit web forms, so only searching and moving on are harmless.
+            EditorInfo.IME_ACTION_SEARCH, EditorInfo.IME_ACTION_NEXT -> SubmitKind.HARMLESS
             else -> SubmitKind.UNKNOWN
         }
 
@@ -270,24 +329,23 @@ internal class AccessibilityAgentDevice(
 
     /** Labels of the element a touch at (x, y) would activate, from the topmost window there. */
     private fun nodeTarget(packageName: String?, x: Int, y: Int, screen: ScreenCapture): ActionTarget {
-        val root = service.windows
-            .filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
-            .firstOrNull { window -> Rect().also(window::getBoundsInScreen).contains(x, y) }
-            ?.root
-            ?: service.rootInActiveWindow
-            ?: return ActionTarget(packageName)
+        // Never read a window underneath: if the one hit cannot be read, the user decides.
+        val window = windowAt(x, y)
+        val root = window?.root ?: return ActionTarget(packageName, readable = false)
+        val touched = setOfNotNull(root.packageName?.toString())
 
-        fun area(node: AccessibilityNodeInfo): Long {
-            val bounds = Rect().also(node::getBoundsInScreen)
-            return bounds.width().toLong() * bounds.height()
-        }
+        fun area(node: AccessibilityNodeInfo): Long = bounds(node).let { it.width().toLong() * it.height() }
 
+        var complete = true
         var leaf: AccessibilityNodeInfo? = null
         var leafArea = Long.MAX_VALUE
         var visited = 0
         fun find(node: AccessibilityNodeInfo, depth: Int) {
-            if (++visited > 3_000 || depth > 40 || !node.isVisibleToUser) return
-            if (!Rect().also(node::getBoundsInScreen).contains(x, y)) return
+            if (++visited > 5_000 || depth > 80) {
+                complete = false
+                return
+            }
+            if (!node.isVisibleToUser || !bounds(node).contains(x, y)) return
             // Later siblings and children are drawn on top, so they win ties.
             val size = area(node)
             if (size <= leafArea) {
@@ -297,32 +355,49 @@ internal class AccessibilityAgentDevice(
             for (index in 0 until node.childCount) node.getChild(index)?.let { find(it, depth + 1) }
         }
         find(root, 0)
-        val found = leaf ?: return ActionTarget(packageName)
+        val found = leaf ?: return ActionTarget(packageName, touched, readable = false)
 
-        // A row or button's text describes what a tap on any part of it does.
+        // A row or button's text describes what a tap on any part of it does. A larger container's
+        // text does not: it could belong to anything on screen.
         var clickable: AccessibilityNodeInfo? = found
         while (clickable != null && !clickable.isClickable) clickable = clickable.parent
-        val screenArea = screen.width.toLong() * screen.height
-        val element = clickable?.takeIf { area(it) <= screenArea / 4 } ?: found
+        val limit = screen.width.toLong() * screen.height / 4
+        val element = clickable?.takeIf { area(it) <= limit } ?: found
+        val readChildren = area(element) <= limit
 
         val labels = mutableListOf<String>()
         var password = false
+        var toggle = found.isCheckable || clickable?.isCheckable == true
         var collected = 0
         fun collect(node: AccessibilityNodeInfo, depth: Int) {
-            if (++collected > 200 || depth > 10 || !node.isVisibleToUser) return
+            if (++collected > 200 || depth > 10 || labels.size >= 20) {
+                complete = false
+                return
+            }
+            if (!node.isVisibleToUser) return
+            toggle = toggle || node.isCheckable
             if (node.isPassword) {
                 password = true
             } else {
                 val text = if (node.isEditable) node.hintText else node.text
                 listOfNotNull(text, node.contentDescription)
                     .map { it.toString().trim() }
-                    .filter { it.isNotEmpty() && labels.size < 20 }
+                    .filter(String::isNotEmpty)
                     .forEach { labels += it.take(160) }
             }
+            if (!readChildren) return
             for (index in 0 until node.childCount) node.getChild(index)?.let { collect(it, depth + 1) }
         }
         collect(element, 0)
-        return ActionTarget(packageName, labels, password)
+        return ActionTarget(
+            packageName,
+            touchedPackages = touched,
+            readable = complete,
+            labels = labels,
+            isPassword = password,
+            isToggle = toggle,
+            element = "${window.id}:${bounds(element).toShortString()}",
+        )
     }
 
     private suspend fun screenshot(): ScreenshotResult = suspendCancellableCoroutine { continuation ->
@@ -354,7 +429,7 @@ internal class AccessibilityAgentDevice(
         )
     }
 
-    private fun encode(screenshot: ScreenshotResult, packageName: String?): ScreenCapture {
+    private fun encode(screenshot: ScreenshotResult, packageName: String?, visible: Set<String>): ScreenCapture {
         val buffer = screenshot.hardwareBuffer
         try {
             val hardware = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
@@ -373,25 +448,23 @@ internal class AccessibilityAgentDevice(
                 output.toByteArray()
             }
             if (scaled !== software) scaled.recycle()
-            val fingerprint = fingerprint(software)
+            val thumbnail = thumbnail(software)
             software.recycle()
-            return ScreenCapture(jpeg, width, height, packageName, fingerprint)
+            return ScreenCapture(jpeg, width, height, packageName, visible, thumbnail)
         } finally {
             buffer.close()
         }
     }
 
-    private fun fingerprint(bitmap: Bitmap): ByteArray {
-        val width = 108
+    private fun thumbnail(bitmap: Bitmap): ByteArray {
+        val width = ScreenCapture.THUMBNAIL_WIDTH
         val height = (bitmap.height * width / bitmap.width).coerceAtLeast(20)
         val small = Bitmap.createScaledBitmap(bitmap, width, height, true)
         val pixels = IntArray(width * height)
         small.getPixels(pixels, 0, width, 0, 0, width, height)
         if (small !== bitmap) small.recycle()
-        // Skip the status bar, whose clock changes on its own.
-        val skipped = width * (height / 20)
-        return ByteArray(pixels.size - skipped) { index ->
-            val color = pixels[index + skipped]
+        return ByteArray(pixels.size) { index ->
+            val color = pixels[index]
             ((Color.red(color) * 77 + Color.green(color) * 150 + Color.blue(color) * 29) shr 8).toByte()
         }
     }

@@ -9,19 +9,63 @@ internal class ScreenCapture(
     val width: Int,
     val height: Int,
     val packageName: String?,
-    /** A small grayscale thumbnail without the status bar, to notice steps that changed nothing. */
-    val fingerprint: ByteArray,
+    /** Apps with a window on screen. */
+    val visiblePackages: Set<String>,
+    /** Grayscale thumbnail [THUMBNAIL_WIDTH] pixels wide, to notice what changed. */
+    val thumbnail: ByteArray,
 ) {
-    fun looksLike(other: ScreenCapture): Boolean {
-        if (packageName != other.packageName || fingerprint.size != other.fingerprint.size) return false
-        var changed = 0
-        for (index in fingerprint.indices) {
-            val difference = (fingerprint[index].toInt() and 0xff) - (other.fingerprint[index].toInt() and 0xff)
-            if (abs(difference) > 16 && ++changed > 2) return false
+    private val rows get() = thumbnail.size / THUMBNAIL_WIDTH
+
+    /** Whether nothing visibly changed, ignoring the status bar clock. */
+    fun looksLike(other: ScreenCapture): Boolean =
+        sameShape(other) && changedCells(other, 0 until THUMBNAIL_WIDTH, rows / 20 until rows) <= 2
+
+    /** Whether [action], decided on [before], would still hit the same thing on this screen. */
+    fun stillShows(action: AgentAction, before: ScreenCapture): Boolean {
+        if (!sameShape(before)) return false
+        return when (action) {
+            is AgentAction.Click -> unchangedAround(action.point, before)
+            is AgentAction.DoubleTap -> unchangedAround(action.point, before)
+            is AgentAction.LongPress -> unchangedAround(action.point, before)
+            is AgentAction.Drag ->
+                unchangedAround(action.from, before) && unchangedAround(action.to, before)
+            // Text goes to the focused field, so the whole conversation or form must match.
+            is AgentAction.InputText, AgentAction.KeyboardEnter ->
+                changedCells(before, 0 until THUMBNAIL_WIDTH, rows / 20 until rows) <= thumbnail.size / 50
+            else -> true
         }
-        return true
+    }
+
+    private fun sameShape(other: ScreenCapture) = packageName == other.packageName &&
+        width == other.width && height == other.height && thumbnail.size == other.thumbnail.size
+
+    private fun unchangedAround(point: ScreenPoint, before: ScreenCapture): Boolean {
+        val column = point.x * (THUMBNAIL_WIDTH - 1) / 1000
+        val row = point.y * (rows - 1) / 1000
+        val columns = (column - 10).coerceAtLeast(0)..(column + 10).coerceAtMost(THUMBNAIL_WIDTH - 1)
+        val around = (row - rows / 25).coerceAtLeast(0)..(row + rows / 25).coerceAtMost(rows - 1)
+        return changedCells(before, columns, around) <= columns.count() * around.count() / 20
+    }
+
+    private fun changedCells(other: ScreenCapture, columns: IntRange, rows: IntRange): Int {
+        var changed = 0
+        for (row in rows) {
+            for (column in columns) {
+                val index = row * THUMBNAIL_WIDTH + column
+                val difference = (thumbnail[index].toInt() and 0xff) - (other.thumbnail[index].toInt() and 0xff)
+                if (abs(difference) > 16) changed++
+            }
+        }
+        return changed
+    }
+
+    companion object {
+        const val THUMBNAIL_WIDTH = 108
     }
 }
+
+/** The user's answer to an approval request. */
+internal enum class Approval { ALLOW, SKIP, STOP }
 
 /** The phone as the agent sees and touches it. */
 internal interface AgentDevice {
@@ -38,7 +82,8 @@ internal interface AgentDevice {
     /** Waits until the screen has stopped changing after an action. */
     suspend fun settle()
 
-    suspend fun confirm(question: String): Boolean
+    /** Asks the user, showing where [action] would act. */
+    suspend fun confirm(question: String, action: AgentAction, screen: ScreenCapture): Approval
 }
 
 internal sealed interface AgentOutcome {
@@ -64,9 +109,10 @@ internal class AgentRunner(
     ): AgentOutcome {
         val history = earlierSteps.toMutableList()
         var invalidReplies = 0
+        var discarded = 0
         var previous: AgentAction? = null
         var repeats = 0
-        var typed: String? = null
+        var typed: Pair<String, String?>? = null
         var beforeLastAction: ScreenCapture? = null
         var unchanged = 0
         for (step in 1..maxSteps) {
@@ -74,6 +120,9 @@ internal class AgentRunner(
             if (device.isLocked()) return AgentOutcome.Stopped("The phone was locked")
             onStatus("Step $step: looking at the screen…")
             val screen = device.capture()
+            if (screen.visiblePackages.any(AgentSafetyPolicy::isSensitiveApp)) {
+                return AgentOutcome.Stopped("Nachtsprung does not look at password, banking or payment apps")
+            }
             beforeLastAction?.let { before ->
                 beforeLastAction = null
                 if (screen.looksLike(before)) {
@@ -96,7 +145,7 @@ internal class AgentRunner(
             }
             invalidReplies = 0
             val action = reply.action
-            val summary = reply.summary.ifBlank { action.describe() }
+            val summary = reply.summary.replace(whitespace, " ").take(200).ifBlank { action.describe() }
             when (action) {
                 is AgentAction.Answer -> return AgentOutcome.Answer(action.text)
                 is AgentAction.Status -> return if (action.complete) {
@@ -114,32 +163,49 @@ internal class AgentRunner(
             }
 
             val target = device.target(action, screen)
-            if (target.packageName != screen.packageName) {
-                onStep("$step. The screen changed while thinking; looking again")
+            var stale = target.packageName != screen.packageName
+            if (!stale) {
+                when (val decision = AgentSafetyPolicy.evaluate(action, target)) {
+                    is SafetyDecision.Block -> return AgentOutcome.Stopped(decision.reason)
+                    is SafetyDecision.Confirm -> {
+                        // Show what was typed in this app before the user approves sending it.
+                        val question = decision.question +
+                            typed?.takeIf { it.second == screen.packageName }
+                                ?.let { "\nNachtsprung typed: “${it.first.take(120)}”" }
+                                .orEmpty()
+                        when (device.confirm(question, action, screen)) {
+                            Approval.ALLOW -> Unit
+                            Approval.STOP ->
+                                return AgentOutcome.Stopped("You declined: ${decision.question}")
+                            Approval.SKIP -> {
+                                onStep("$step. Skipped: $summary")
+                                history += "$summary (the user declined this step; do something else)"
+                                continue
+                            }
+                        }
+                    }
+                    SafetyDecision.Allow -> Unit
+                }
+                // Thinking and approval take long: act only if the screen still shows the same.
+                if (action.dependsOnTarget()) {
+                    if (device.isLocked()) return AgentOutcome.Stopped("The phone was locked")
+                    val now = device.capture()
+                    stale = !now.stillShows(action, screen) || device.target(action, now) != target
+                }
+            }
+            if (stale) {
+                if (++discarded >= 3) return AgentOutcome.Stopped("The screen keeps changing")
+                onStep("$step. The screen changed; looking again")
+                previous = null
                 continue
             }
-            when (val decision = AgentSafetyPolicy.evaluate(action, target)) {
-                is SafetyDecision.Block -> return AgentOutcome.Stopped(decision.reason)
-                is SafetyDecision.Confirm -> {
-                    // Show what was typed before the user approves sending it.
-                    val question = decision.question +
-                        typed?.let { "\nNachtsprung typed: “${it.take(120)}”" }.orEmpty()
-                    if (!device.confirm(question)) {
-                        return AgentOutcome.Stopped("You declined: ${decision.question}")
-                    }
-                    if (device.target(action, screen) != target) {
-                        onStep("$step. The screen changed before acting; looking again")
-                        continue
-                    }
-                }
-                SafetyDecision.Allow -> Unit
-            }
+            discarded = 0
             onStep("$step. $summary → ${action.describe()}")
             val failure = device.perform(action, screen)
             if (failure != null) onStep("    Failed: $failure")
             history += if (failure == null) summary else "$summary (failed: $failure)"
             if (failure == null) {
-                if (action is AgentAction.InputText) typed = action.text
+                if (action is AgentAction.InputText) typed = action.text to screen.packageName
                 if (action != AgentAction.Wait && action != AgentAction.NavigateHome) {
                     beforeLastAction = screen
                 }
@@ -148,6 +214,11 @@ internal class AgentRunner(
         }
         return AgentOutcome.Stopped("Reached the $maxSteps-step limit")
     }
+
+    /** Whether acting on a changed screen could hit something other than what was checked. */
+    private fun AgentAction.dependsOnTarget() = this is AgentAction.Click ||
+        this is AgentAction.DoubleTap || this is AgentAction.LongPress || this is AgentAction.Drag ||
+        this is AgentAction.InputText || this == AgentAction.KeyboardEnter
 
     private fun AgentAction.isSameStepAs(other: AgentAction): Boolean {
         fun ScreenPoint.near(point: ScreenPoint) = abs(x - point.x) <= 20 && abs(y - point.y) <= 20
@@ -166,5 +237,9 @@ internal class AgentRunner(
         is AgentAction.Scroll, AgentAction.Wait -> 10
         AgentAction.NavigateBack -> 6
         else -> 3
+    }
+
+    private companion object {
+        val whitespace = Regex("""\s+""")
     }
 }
