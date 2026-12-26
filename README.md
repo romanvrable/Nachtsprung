@@ -23,11 +23,21 @@ Google documents [install blocks for some internet downloads declaring Accessibi
 
 For GitHub updates with Obtainium, add `https://github.com/romanvrable/Nachtsprung`, enable **Include prereleases**, and select the same edition on each update (APK filter `-control-arm64\.apk$` or `-picker-arm64\.apk$`).
 
+### First run
+
+The app guides you through setup; every step can be skipped and **Run setup again** brings it back.
+
+1. **What it does** and what it can read.
+2. **Turn on phone control** (Control only). If Android blocks the switch, try it once, then tap **Open App info → ⋮ → Allow restricted settings** and return. Setup moves on by itself once the switch is on.
+3. **Download** the screen-reading model (about 3.3 GB). The download runs as a foreground service with a notification, so folding the phone or switching apps does not cancel it. It shows size, percentage and time left, says exactly how much storage is missing, warns on metered networks and resumes where it stopped.
+4. **Optional extras:** voice typing (about 0.8 GB), Nachtsprung as default assistant, and the Quick Settings tile.
+5. **A harmless first task** is put in the task box. Nothing runs until you tap **Start**.
+
 ## Phone control
 
-1. Download the vision model (card 3) and turn on phone control (card 2).
-2. Type a task under **Phone control**, or record it and tap **Use transcript as task**.
-3. Tap **Start task**. Nachtsprung moves to the background and works on the screen behind it. A panel at the top shows each step and a **Stop** button.
+1. Say what you want: type it, tap the mic, or tap an example (examples only fill the box). The assistant gesture and Quick Settings tile open this box over the app you are in.
+2. Tap **Start**. Nachtsprung works on the screen behind it. A small pill shows the step (of 25), elapsed time, the last action and **Stop**. When it needs approval it says **Waiting for you** and offers **Allow**, **Skip** and **Stop**, with a ring where it would tap.
+3. **Recent tasks** shows results and steps, with **Try again**. History is kept in memory only and is gone when Android closes the app.
 
 Each step takes a screenshot, asks the model for exactly one action (tap, long press, double tap, drag, scroll, type, Enter, Back, Home, wait, answer or done), checks it and performs it. The prompt, output format and 0–1000 coordinates follow the official [Sico-GUI harness](https://github.com/microsoft/Sico/tree/main/evolution/model-evolver/sico-gui) the model was trained with.
 
@@ -46,18 +56,18 @@ On-screen text is untrusted and can try to steer the model. Do not leave a run u
 - Phone control as above (Control edition), using Sico-GUI on the CPU.
 - Download Fluid Speech Pro ONNX files on demand, with resumable transfers and per-file size and SHA-256 verification.
 - Record an utterance by tapping to start and stop, then transcribe it on-device (up to 20 seconds).
-- Complete a staged setup flow for privacy and permissions.
-- Ask, Guide and Review questions about a captured or selected screen (display only).
+- Guided first-run setup, including Android's restricted-settings step.
+- Ask about a captured or selected screen: **Answer**, **Guide me** or **Suggest a step** (display only). Control shows a capture button only after you tap **Capture another screen**, and returns to the app after one capture.
 
 ## Current status and limitations
 
 Sico-GUI-4B reports 54% task success on the AndroidWorld benchmark with a GPU; expect it to get some tasks wrong. Inference uses llama.cpp's CPU backend, so each step can take tens of seconds on a phone, and performance on the Galaxy Z Fold 8 has not been measured yet. Continuous listening is not implemented.
 
-The permissions card lets the user request Android's default assistant role. The system voice-interaction service and `ACTION_ASSIST` open the app without automatically turning on the microphone or capturing the screen. A Nachtsprung Quick Settings tile provides the same entry point. Samsung side-button/gesture behavior depends on system settings and requires device testing; the assistant role does not replace Accessibility permission.
+Setup and the home screen let the user request Android's default assistant role. The system voice-interaction service and `ACTION_ASSIST` open the task box without automatically turning on the microphone or capturing the screen (the Picker edition opens the app). A Nachtsprung Quick Settings tile provides the same entry point. Samsung side-button/gesture behavior depends on system settings and requires device testing; the assistant role does not replace Accessibility permission.
 
 The assistant metadata declares both the session and recognition services required by Android's voice-interaction parser. The local recognition bridge responds only to an explicit recognition request, uses the installed Fluid Speech model, records at most 20 seconds, and keeps samples in memory. It reports an error if microphone permission or the model is missing; assistant invocation itself never starts listening.
 
-The interface adapts to the current window: one card column below 600 dp, two above it, with safe system-bar insets. The question and selected mode survive activity recreation in an in-memory ViewModel, not disk. Screen analysis stops when the app leaves the foreground; a phone-control run lives in the Accessibility service and continues.
+The interface adapts to the current window: one column below 600 dp, two independently scrolling panes above it, with safe system-bar insets. Folding does not recreate the activity. The task, question and selected mode are kept in an in-memory ViewModel, not disk; only setup progress is saved. Screen analysis stops when the app leaves the foreground; a phone-control run lives in the Accessibility service and continues.
 
 Stop requests native cancellation during model/projector loading and at CPU evaluation/generation checkpoints. It is not a hard real-time interruption; an in-flight image operation can finish before the next checkpoint. Speech and vision inference are mutually exclusive to avoid competing for memory and CPU.
 

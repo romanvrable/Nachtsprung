@@ -5,15 +5,14 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.TileService
-import io.github.romanvrable.localskydive.MainActivity
 
 class AssistantTileService : TileService() {
     override fun onClick() {
         super.onClick()
         unlockAndRun {
-            val intent = Intent(this, MainActivity::class.java)
+            val intent = Intent(this, ComposerActivity::class.java)
                 .setAction(Intent.ACTION_ASSIST)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (Build.VERSION.SDK_INT >= 34) {
                 startActivityAndCollapse(
                     PendingIntent.getActivity(

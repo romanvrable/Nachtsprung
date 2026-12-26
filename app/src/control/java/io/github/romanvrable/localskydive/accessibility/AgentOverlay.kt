@@ -3,7 +3,12 @@ package io.github.romanvrable.localskydive.accessibility
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.text.TextUtils
 import android.text.method.ScrollingMovementMethod
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -14,63 +19,107 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.romanvrable.localskydive.R
 import io.github.romanvrable.localskydive.agent.Approval
+import io.github.romanvrable.localskydive.ui.RunProgress
 import kotlin.coroutines.resume
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 
-/** Status, approval and Stop controls shown over other apps during a task. */
+/** A small pill over other apps with progress, approval and Stop during a task. */
 internal class AgentOverlay(
     private val service: AccessibilityService,
     private val onStop: () -> Unit,
 ) {
+    private enum class Mode { RUNNING, WAITING, FINISHED }
+
     private val windowManager = service.getSystemService(WindowManager::class.java)
     private val density = service.resources.displayMetrics.density
     private var attached = false
     private var removed = false
     private var markers = emptyList<View>()
+    private var mode = Mode.RUNNING
+    private var progress = RunProgress()
+    private var startedAt = 0L
+    private val clock = Handler(Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            updateHeader()
+            clock.postDelayed(this, 1_000)
+        }
+    }
 
+    private val header = TextView(service).apply {
+        textSize = 13f
+        typeface = Typeface.DEFAULT_BOLD
+    }
+    private val task = TextView(service).apply {
+        textSize = 12f
+        setTextColor(0xFFBDC1C6.toInt())
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    }
     private val message = TextView(service).apply {
         textSize = 14f
         setTextColor(Color.WHITE)
-        // Approval questions are never cut off.
-        maxHeight = (160 * density).toInt()
+        // Approval questions are never cut off; long ones scroll.
         movementMethod = ScrollingMovementMethod()
     }
     private val allow = Button(service).apply { setText(R.string.agent_allow) }
     private val skip = Button(service).apply { setText(R.string.agent_skip) }
     private val close = Button(service)
-    private val panel = LinearLayout(service).apply {
+    private val texts = LinearLayout(service).apply {
         orientation = LinearLayout.VERTICAL
-        setBackgroundColor(0xEE202124.toInt())
-        setPadding(32, 24, 32, 16)
+        addView(header)
+        addView(task)
         addView(message)
-        addView(
-            LinearLayout(context).apply {
-                gravity = Gravity.END
-                addView(allow)
-                addView(skip)
-                addView(close)
-            },
-        )
+    }
+    private val buttons = LinearLayout(service).apply {
+        gravity = Gravity.END
+        addView(allow)
+        addView(skip)
+        addView(close)
+    }
+    private val panel = LinearLayout(service).apply {
+        background = GradientDrawable().apply {
+            setColor(0xEE202124.toInt())
+            cornerRadius = dp(20).toFloat()
+        }
+        setPadding(dp(16), dp(10), dp(8), dp(10))
+        addView(texts)
+        addView(buttons)
     }
     private val params = WindowManager.LayoutParams(
-        WindowManager.LayoutParams.MATCH_PARENT,
+        WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
         PixelFormat.TRANSLUCENT,
-    ).apply { gravity = Gravity.TOP }
+    ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL }
+
+    fun startRun(description: String) {
+        progress = RunProgress()
+        startedAt = SystemClock.elapsedRealtime()
+        task.text = description
+        clock.removeCallbacks(tick)
+        clock.postDelayed(tick, 1_000)
+    }
 
     fun showRunning(status: String) {
         keepScreenOn(true)
-        show(status, approval = false, closeText = R.string.agent_stop, onClose = onStop)
+        progress = progress.status(status)
+        show(Mode.RUNNING, runningDetail(), R.string.agent_stop, onStop)
+    }
+
+    fun noteStep(line: String) {
+        progress = progress.stepLine(line)
+        if (mode == Mode.RUNNING) message.text = runningDetail()
     }
 
     fun showResult(result: String) {
         // A finished task must not keep an unattended phone awake and unlocked.
         keepScreenOn(false)
+        clock.removeCallbacks(tick)
         removeMarkers()
-        show(result, approval = false, closeText = R.string.agent_close, onClose = ::detach)
+        show(Mode.FINISHED, result, R.string.agent_close, ::detach)
     }
 
     /** Waits for the user, marking where the step would act. */
@@ -89,7 +138,7 @@ internal class AgentOverlay(
                 }
                 allow.setOnClickListener { answer(Approval.ALLOW) }
                 skip.setOnClickListener { answer(Approval.SKIP) }
-                show(question, approval = true, closeText = R.string.agent_stop) { answer(Approval.STOP) }
+                show(Mode.WAITING, question, R.string.agent_stop) { answer(Approval.STOP) }
                 panel.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             }
         } finally {
@@ -122,30 +171,84 @@ internal class AgentOverlay(
     }
 
     fun remove() {
+        clock.removeCallbacks(tick)
         removeMarkers()
         detach()
         removed = true
     }
 
-    private fun show(text: String, approval: Boolean, closeText: Int, onClose: () -> Unit) {
-        message.text = text
-        message.scrollTo(0, 0)
-        allow.visibility = if (approval) View.VISIBLE else View.GONE
-        skip.visibility = if (approval) View.VISIBLE else View.GONE
+    private fun runningDetail() =
+        listOf(progress.activity, progress.lastAction).filter(String::isNotBlank).joinToString("\n")
+
+    private fun updateHeader() {
+        val step = if (progress.step > 0) {
+            service.getString(R.string.hud_step_short, progress.step, RunProgress.MAX_STEPS)
+        } else {
+            null
+        }
+        val elapsed = service.getString(
+            R.string.hud_elapsed,
+            (SystemClock.elapsedRealtime() - startedAt) / 1000,
+        )
+        header.text = when (mode) {
+            Mode.RUNNING -> listOfNotNull(step, elapsed)
+            Mode.WAITING -> listOfNotNull(service.getString(R.string.hud_waiting), step)
+            Mode.FINISHED -> listOf(service.getString(R.string.hud_finished))
+        }.joinToString(" · ")
+        header.setTextColor(if (mode == Mode.WAITING) AMBER else Color.WHITE)
+    }
+
+    private fun show(newMode: Mode, text: String, closeText: Int, onClose: () -> Unit) {
+        mode = newMode
+        // The pill stays narrow while working and opens up to ask or to report.
+        val compact = mode == Mode.RUNNING
+        val screenWidth = windowManager.maximumWindowMetrics.bounds.width()
+        panel.orientation = if (compact) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        panel.gravity = Gravity.CENTER_VERTICAL
+        val textWidth = if (compact) dp(220) else Int.MAX_VALUE
+        header.maxWidth = textWidth
+        task.maxWidth = textWidth
+        message.maxWidth = textWidth
+        // A TextView keeps only one of these limits, whichever was set last.
+        if (compact) message.maxLines = 3 else message.maxHeight = dp(160)
+        buttons.layoutParams = LinearLayout.LayoutParams(
+            if (compact) {
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            } else {
+                LinearLayout.LayoutParams.MATCH_PARENT
+            },
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        )
+        task.visibility = if (mode == Mode.FINISHED) View.GONE else View.VISIBLE
+        if (message.text.toString() != text) {
+            message.text = text
+            message.scrollTo(0, 0)
+        }
+        allow.visibility = if (mode == Mode.WAITING) View.VISIBLE else View.GONE
+        skip.visibility = if (mode == Mode.WAITING) View.VISIBLE else View.GONE
         close.setText(closeText)
         close.setOnClickListener { onClose() }
-        attach()
+        params.width = if (compact) {
+            WindowManager.LayoutParams.WRAP_CONTENT
+        } else {
+            minOf(screenWidth, dp(480))
+        }
+        // On wide screens the middle is the fold; stay to one side of it.
+        val side = if (screenWidth >= dp(600)) Gravity.END else Gravity.CENTER_HORIZONTAL
+        params.gravity = (params.gravity and Gravity.VERTICAL_GRAVITY_MASK) or side
+        updateHeader()
+        if (attached) windowManager.updateViewLayout(panel, params) else attach()
     }
 
     private fun showMarkers(points: List<Pair<Float, Float>>) {
         removeMarkers()
         if (removed) return
-        val size = (56 * density).toInt()
+        val size = dp(56)
         markers = points.map { (x, y) ->
             View(service).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setStroke((5 * density).toInt(), 0xFFFFB300.toInt())
+                    setStroke(dp(5), AMBER)
                     setColor(0x33FFB300)
                 }
                 val position = WindowManager.LayoutParams(
@@ -186,8 +289,9 @@ internal class AgentOverlay(
     }
 
     private fun place(edge: Int) {
-        if (params.gravity == edge) return
-        params.gravity = edge
+        val gravity = (params.gravity and Gravity.VERTICAL_GRAVITY_MASK.inv()) or edge
+        if (params.gravity == gravity) return
+        params.gravity = gravity
         if (attached) windowManager.updateViewLayout(panel, params)
     }
 
@@ -201,5 +305,11 @@ internal class AgentOverlay(
         if (!attached) return
         windowManager.removeViewImmediate(panel)
         attached = false
+    }
+
+    private fun dp(value: Int) = (value * density).toInt()
+
+    private companion object {
+        const val AMBER = 0xFFFFB300.toInt()
     }
 }

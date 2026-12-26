@@ -32,6 +32,13 @@ internal data class ModelDownloadProgress(
     val totalBytes: Long,
 )
 
+internal class InsufficientStorageException(val shortfallBytes: Long) :
+    IOException("Not enough storage: $shortfallBytes more bytes are needed")
+
+/** How many bytes must be freed before a download fits, keeping a little room spare. */
+internal fun storageShortfall(missingBytes: Long, allocatableBytes: Long): Long =
+    (missingBytes + 100L * 1024 * 1024 - allocatableBytes).coerceAtLeast(0)
+
 internal object ModelBundleDownloadLocks {
     private val locks = ConcurrentHashMap<String, Mutex>()
 
@@ -137,13 +144,11 @@ internal class VerifiedModelBundleStore(
         }
 
         val missingBytes = totalBytes - completedBytes - partialBytes
-        val reserveBytes = 100L * 1024 * 1024
         val allocatableBytes = storageManager.getAllocatableBytes(
             StorageManager.UUID_DEFAULT,
         )
-        if (allocatableBytes < missingBytes + reserveBytes) {
-            throw IOException("Free at least 100 MB more storage, then retry the model download")
-        }
+        val shortfall = storageShortfall(missingBytes, allocatableBytes)
+        if (shortfall > 0) throw InsufficientStorageException(shortfall)
 
         onProgress(ModelDownloadProgress("", completedBytes + partialBytes, totalBytes))
         for (artifact in artifacts) {
