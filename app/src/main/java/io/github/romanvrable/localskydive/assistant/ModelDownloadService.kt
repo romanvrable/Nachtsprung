@@ -1,6 +1,7 @@
 package io.github.romanvrable.localskydive.assistant
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -114,6 +115,8 @@ class ModelDownloadService : Service() {
             .apply { acquire(WAKE_LOCK_LIMIT_MILLIS) }
     }
 
+    // Lint only reads the Control flavor's manifest; the type is declared in the main one.
+    @SuppressLint("ForegroundServiceType")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
         val kind = ModelKind.entries.firstOrNull { it.name == intent?.getStringExtra(KIND) }

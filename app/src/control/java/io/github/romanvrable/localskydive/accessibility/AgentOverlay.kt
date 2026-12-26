@@ -314,7 +314,7 @@ internal class AgentOverlay(
     }
 
     private fun place(edge: Int) {
-        val gravity = (params.gravity and Gravity.VERTICAL_GRAVITY_MASK.inv()) or edge
+        val gravity = edge or (params.gravity and Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK)
         if (params.gravity == gravity) return
         params.gravity = gravity
         if (attached) windowManager.updateViewLayout(panel, params)
