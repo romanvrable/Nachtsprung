@@ -24,8 +24,9 @@ internal class CursorOverlay(private val service: AccessibilityService) {
     private val windows = service.getSystemService(WindowManager::class.java)
     private val density = service.resources.displayMetrics.density
     private var view: Pointer? = null
-    private var x = 0f
-    private var y = 0f
+    // The tip of the arrow. Not named x/y: inside Pointer those would mean View's own position.
+    private var tipX = 0f
+    private var tipY = 0f
     private var placed = false
     private var glide: ValueAnimator? = null
     private var removed = false
@@ -54,8 +55,8 @@ internal class CursorOverlay(private val service: AccessibilityService) {
     /** Moves along a swipe while the gesture itself runs. */
     fun follow(fromX: Float, fromY: Float, toX: Float, toY: Float, millis: Long) {
         attach() ?: return
-        x = fromX
-        y = fromY
+        tipX = fromX
+        tipY = fromY
         placed = true
         animate(toX, toY, millis, LinearInterpolator()).start()
     }
@@ -69,10 +70,10 @@ internal class CursorOverlay(private val service: AccessibilityService) {
         if (view == null || hidden || !placed) return null
         val margin = (4 * density).toInt()
         return ScreenArea(
-            x.toInt() - margin,
-            y.toInt() - margin,
-            x.toInt() + (ARROW_WIDTH * density).toInt() + margin,
-            y.toInt() + (ARROW_HEIGHT * density).toInt() + margin,
+            tipX.toInt() - margin,
+            tipY.toInt() - margin,
+            tipX.toInt() + (ARROW_WIDTH * density).toInt() + margin,
+            tipY.toInt() + (ARROW_HEIGHT * density).toInt() + margin,
         )
     }
 
@@ -92,19 +93,19 @@ internal class CursorOverlay(private val service: AccessibilityService) {
         glide?.cancel()
         if (!placed) {
             // Start below the target so the first move is visible.
-            x = toX
-            y = toY + 200 * density
+            tipX = toX
+            tipY = toY + 200 * density
             placed = true
         }
-        val fromX = x
-        val fromY = y
+        val fromX = tipX
+        val fromY = tipY
         return ValueAnimator.ofFloat(0f, 1f).apply {
             duration = millis
             interpolator = curve
             addUpdateListener {
                 val progress = it.animatedValue as Float
-                x = fromX + (toX - fromX) * progress
-                y = fromY + (toY - fromY) * progress
+                tipX = fromX + (toX - fromX) * progress
+                tipY = fromY + (toY - fromY) * progress
                 view?.invalidate()
             }
             glide = this
@@ -156,7 +157,7 @@ internal class CursorOverlay(private val service: AccessibilityService) {
         }
 
         fun ripple(times: Int) {
-            rippleAt = x to y
+            rippleAt = tipX to tipY
             ripple?.cancel()
             ripple = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 450
@@ -185,7 +186,7 @@ internal class CursorOverlay(private val service: AccessibilityService) {
                 paint.alpha = (255 * (1 - rippleProgress)).toInt()
                 canvas.drawCircle(atX, atY, (8 + 28 * rippleProgress) * density, paint)
             }
-            canvas.translate(x, y)
+            canvas.translate(tipX, tipY)
             canvas.scale(density, density)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 4f

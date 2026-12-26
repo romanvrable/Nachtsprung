@@ -154,6 +154,15 @@ class PhoneAccessibilityService : AccessibilityService() {
         val systemPrompt = assets.open(SicoProtocol.SYSTEM_PROMPT_ASSET).bufferedReader().use {
             it.readText()
         }
+        val device = AccessibilityAgentDevice(this, overlay)
+        // Opening a named app directly saves several slow model steps. Doing it before the model
+        // loads also shows at once that the task is under way.
+        val before = device.capture()
+        val opened = findApp(task)?.let { (app, activity) -> app.label.takeIf { openApp(activity) } }
+        if (opened != null) {
+            AgentRunStore.step("Opened $opened")
+            overlay.noteStep("Opened $opened")
+        }
         val loading = getString(R.string.run_loading)
         overlay.showRunning(loading)
         AgentRunStore.status(loading)
@@ -176,7 +185,8 @@ class PhoneAccessibilityService : AccessibilityService() {
                     "    Model ready in ${seconds(SystemClock.elapsedRealtime() - loadStarted)} on " +
                         "${session.device}, ${options.threads} threads ($features)",
                 )
-                operate(id, task, overlay, session, systemPrompt, options.useGpu)
+                if (opened != null) device.settle(before, 6_000)
+                operate(id, task, overlay, device, session, systemPrompt, options.useGpu, opened)
             }
         } finally {
             if (options.useGpu) Acceleration.markUsing(this, false)
@@ -187,24 +197,12 @@ class PhoneAccessibilityService : AccessibilityService() {
         id: Long,
         task: String,
         overlay: AgentOverlay,
+        device: AccessibilityAgentDevice,
         session: SicoSession,
         systemPrompt: String,
         useGpu: Boolean,
+        opened: String?,
     ): AgentOutcome {
-        val device = AccessibilityAgentDevice(this, overlay)
-        // Starting a named app directly saves several slow model steps.
-        val before = device.capture()
-        val opened = findApp(task)?.let { (app, activity) ->
-            app.label.takeIf { withContext(Dispatchers.Main) { openApp(activity) } }
-        }
-        val recordStep: suspend (String) -> Unit = { line ->
-            AgentRunStore.step(line)
-            withContext(Dispatchers.Main) { overlay.noteStep(line) }
-        }
-        if (opened != null) {
-            recordStep("Opened $opened")
-            device.settle(before, 6_000)
-        }
         return AgentRunner(
             device = device,
             model = { prompt, screenshot ->
@@ -229,7 +227,10 @@ class PhoneAccessibilityService : AccessibilityService() {
                     AgentRunStore.status(status)
                 }
             },
-            onStep = recordStep,
+            onStep = { line ->
+                AgentRunStore.step(line)
+                withContext(Dispatchers.Main) { overlay.noteStep(line) }
+            },
             earlierSteps = listOfNotNull(opened?.let { "Opened $it." }),
         )
     }
