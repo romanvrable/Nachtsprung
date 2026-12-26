@@ -75,6 +75,7 @@ class SicoProtocolTest {
 
         assertEquals("Two apps.", read("<answer>Two apps.</answer>"))
         assertEquals("Two apps.", read("```json\n{\"action_type\":\"answer\",\"text\":\"Two apps.\"}\n```"))
+        assertEquals("Two apps.", read("""{"action_type":"answer_text","text":"Two apps."}"""))
         assertEquals(
             "Suggested step: Tap near the bottom left",
             read("""{"action_type":"click","coordinate":[100,900]}"""),

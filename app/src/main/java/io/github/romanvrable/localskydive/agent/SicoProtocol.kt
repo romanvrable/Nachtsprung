@@ -30,14 +30,18 @@ internal object SicoProtocol {
         val end = text.lastIndexOf('}')
         if (start < 0 || end < start) return text
         val action = try {
-            action(JSONObject(text.substring(start, end + 1)))
+            var json = JSONObject(text.substring(start, end + 1))
+            json.optJSONObject("arguments")?.let { json = it }
+            // The model also writes answers under other names, such as "answer_text".
+            val answer = json.optString("text")
+            if (answer.isNotBlank() && json.optString("action_type") != "input_text") return answer
+            action(json)
         } catch (error: JSONException) {
             return text
         } catch (error: IllegalArgumentException) {
             return text
         }
         return when (action) {
-            is AgentAction.Answer -> action.text
             is AgentAction.Click -> "Suggested step: ${action.describe()} ${near(action.point)}"
             is AgentAction.DoubleTap -> "Suggested step: ${action.describe()} ${near(action.point)}"
             is AgentAction.LongPress -> "Suggested step: ${action.describe()} ${near(action.point)}"
