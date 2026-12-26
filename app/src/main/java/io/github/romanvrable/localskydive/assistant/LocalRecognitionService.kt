@@ -11,6 +11,7 @@ import android.os.RemoteException
 import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
 import androidx.core.content.ContextCompat
+import io.github.romanvrable.localskydive.inference.InferenceCoordinator
 import io.github.romanvrable.localskydive.speech.FluidSpeechModel
 import io.github.romanvrable.localskydive.speech.FluidSpeechModelStore
 import io.github.romanvrable.localskydive.speech.LocalSpeechTranscriber
@@ -56,7 +57,7 @@ class LocalRecognitionService : RecognitionService() {
                     listener.reportError(SpeechRecognizer.ERROR_NO_MATCH)
                     return@launch
                 }
-                val text = withContext(Dispatchers.IO) {
+                val text = InferenceCoordinator.run {
                     LocalSpeechTranscriber(store).transcribe(samples)
                 }
                 if (text.isBlank()) {

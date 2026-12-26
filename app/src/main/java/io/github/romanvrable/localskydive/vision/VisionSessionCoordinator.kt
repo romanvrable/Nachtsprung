@@ -1,34 +1,27 @@
 package io.github.romanvrable.localskydive.vision
 
-import kotlinx.coroutines.Dispatchers
+import io.github.romanvrable.localskydive.inference.InferenceCoordinator
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 
 internal class VisionSessionCoordinator {
-    private val mutex = Mutex()
-
     suspend fun run(
         begin: () -> Unit,
         load: () -> Unit,
         infer: () -> String,
         release: () -> Unit,
         onModelLoaded: suspend () -> Unit,
-    ): String = withContext(Dispatchers.IO) {
-        mutex.withLock {
+    ): String = InferenceCoordinator.run {
+        coroutineContext.ensureActive()
+        begin()
+        try {
             coroutineContext.ensureActive()
-            begin()
-            try {
-                coroutineContext.ensureActive()
-                load()
-                coroutineContext.ensureActive()
-                onModelLoaded()
-                coroutineContext.ensureActive()
-                infer()
-            } finally {
-                release()
-            }
+            load()
+            coroutineContext.ensureActive()
+            onModelLoaded()
+            coroutineContext.ensureActive()
+            infer()
+        } finally {
+            release()
         }
     }
 }

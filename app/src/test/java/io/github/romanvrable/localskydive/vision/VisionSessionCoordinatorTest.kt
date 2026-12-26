@@ -1,5 +1,6 @@
 package io.github.romanvrable.localskydive.vision
 
+import io.github.romanvrable.localskydive.inference.InferenceCoordinator
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -7,8 +8,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -95,5 +98,35 @@ class VisionSessionCoordinatorTest {
         }
         assertEquals("first result", first.await())
         assertFalse(queuedReleased.get())
+    }
+
+    @Test
+    fun speechInferenceWaitsUntilVisionModelIsReleased() = runBlocking {
+        val visionLoaded = CompletableDeferred<Unit>()
+        val releaseVision = CountDownLatch(1)
+        val speechEntered = CompletableDeferred<Unit>()
+        val vision = async {
+            VisionSessionCoordinator().run(
+                begin = {},
+                load = { visionLoaded.complete(Unit) },
+                infer = { "vision result" },
+                release = { check(releaseVision.await(5, TimeUnit.SECONDS)) },
+                onModelLoaded = {},
+            )
+        }
+        try {
+            visionLoaded.await()
+            val speech = async {
+                InferenceCoordinator.run { speechEntered.complete(Unit) }
+            }
+            assertNull(withTimeoutOrNull(100) { speechEntered.await() })
+            releaseVision.countDown()
+            assertEquals("vision result", vision.await())
+            speech.await()
+            assertTrue(speechEntered.isCompleted)
+        } finally {
+            releaseVision.countDown()
+            vision.cancelAndJoin()
+        }
     }
 }

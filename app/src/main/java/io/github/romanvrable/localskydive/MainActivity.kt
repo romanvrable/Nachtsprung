@@ -50,6 +50,7 @@ import io.github.romanvrable.localskydive.assistant.AssistantPreferencesViewMode
 import io.github.romanvrable.localskydive.accessibility.PhoneAccessibilityService
 import io.github.romanvrable.localskydive.agent.ScreenObservation
 import io.github.romanvrable.localskydive.agent.ScreenObservationRepository
+import io.github.romanvrable.localskydive.inference.InferenceCoordinator
 import io.github.romanvrable.localskydive.speech.FluidSpeechModel
 import io.github.romanvrable.localskydive.speech.FluidSpeechModelStore
 import io.github.romanvrable.localskydive.speech.LocalSpeechTranscriber
@@ -832,7 +833,7 @@ class MainActivity : ComponentActivity() {
 
                 isTranscribing = true
                 speechStatus = "Transcribing locally…"
-                val result = withContext(Dispatchers.IO) {
+                val result = InferenceCoordinator.run {
                     LocalSpeechTranscriber(modelStore).transcribe(samples)
                 }
                 transcript = result
