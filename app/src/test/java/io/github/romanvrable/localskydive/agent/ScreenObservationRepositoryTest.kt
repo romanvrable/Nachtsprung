@@ -28,6 +28,19 @@ class ScreenObservationRepositoryTest {
     }
 
     @Test
+    fun cancellingDecodeReleasesOnlyItsOwnCapture() {
+        val first = requireNotNull(ScreenObservationRepository.beginCapture())
+        ScreenObservationRepository.cancelCapture(first)
+        assertFalse(ScreenObservationRepository.captureInProgress.value)
+        assertTrue(ScreenObservationRepository.error.value.isEmpty())
+        val second = requireNotNull(ScreenObservationRepository.beginCapture())
+        ScreenObservationRepository.cancelCapture(first)
+        assertTrue(ScreenObservationRepository.captureInProgress.value)
+        ScreenObservationRepository.completeCapture(second, Result.failure(error()))
+        assertFalse(ScreenObservationRepository.captureInProgress.value)
+    }
+
+    @Test
     fun oldCallbackCannotEndNewCapture() {
         val old = requireNotNull(ScreenObservationRepository.beginCapture())
         ScreenObservationRepository.clear()

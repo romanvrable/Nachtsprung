@@ -6,17 +6,30 @@ Nachtsprung is a prototype exploring local speech recognition and on-device scre
 
 > **Preview status:** Speech transcription and screen understanding are available. Automated actions are not implemented. This project is not ready for production use.
 
+## Choose an Android preview
+
+Download **one** signed ARM64 APK from [GitHub Releases](https://github.com/romanvrable/Nachtsprung/releases). Both editions use the same app ID and release signing key. They are alternatives, not two apps to install side by side.
+
+| Edition | Screen input | Access |
+| --- | --- | --- |
+| **Picker** (recommended) | Take a screenshot, open Nachtsprung, then tap **Choose screenshot** under **Screen understanding**. | Only the selected image. No Accessibility service, floating button, UI labels, or broad photo/storage permission. |
+| **Overlay** | Enable the optional Accessibility service, then tap the floating capture button on the target screen. | Can capture the screen and read visible UI labels. Does not request gesture injection. |
+
+Both have the optional default-assistant role, Quick Settings tile, voice transcription and local Ask, Guide and Review modes. Opening the assistant does not start recording or read the current screen. The picker uses Android's system photo picker or document selector. Clearing the in-memory preview does not delete a screenshot from your gallery.
+
+Google documents [install blocks for some internet downloads declaring Accessibility](https://developers.google.com/android/play-protect/warning-dev-guidance). Keep Play Protect enabled. Picker is a lower-permission alternative, not a guarantee that a device will approve installation. For GitHub updates with Obtainium, add `https://github.com/romanvrable/Nachtsprung`, enable **Include prereleases**, and select the same edition on each update (APK filter `-picker-arm64\.apk$` or `-overlay-arm64\.apk$`).
+
 ## What works today
 
 - Download Fluid Speech Pro ONNX files on demand, with resumable transfers and per-file size and SHA-256 verification.
 - Record an utterance by tapping to start and stop, then transcribe it on-device (up to 20 seconds).
 - Complete a staged setup flow for privacy and permissions.
-- Capture a screen on demand through the opt-in Accessibility overlay.
+- Select a screenshot, or capture a screen on demand with the separate Overlay edition.
 - Apply and unit-test an initial safety policy for payment-related actions.
 
 ## Current status and limitations
 
-The app supports explicit, resumable downloads of Fluid Speech Pro ONNX and tap-to-record, on-device transcription (up to 20 seconds per utterance). The Accessibility overlay can capture the current screen on demand; the screenshot and a bounded visible-label tree stay in memory, are shown in the app, and can be cleared.
+The app supports explicit, resumable downloads of Fluid Speech Pro ONNX and tap-to-record, on-device transcription (up to 20 seconds per utterance). Screenshots are scaled to at most 1280 pixels on the longest edge and kept in memory. Only the Overlay edition collects a bounded visible-label tree.
 
 The app can run an explicitly requested Sico-GUI inference on a captured screen. Ask and Guide modes request an answer or manual instructions; Review requests one proposed action. All results are display-only: nothing is executed. Inference currently uses llama.cpp's CPU backend; Galaxy Z Fold 8 performance and compatibility have not yet been verified. Automated phone actions and continuous listening are not implemented.
 
@@ -47,12 +60,12 @@ Model weights are not included in the repository or APK. The speech runtime AAR 
 ## Privacy and safety
 
 - Audio capture is explicit and foreground-only: the user starts and stops each recording, with a 20-second limit. Audio remains in memory and is passed directly to the local recognizer; it is not saved or uploaded.
-- Screen capture is explicit and initiated by tapping the Accessibility overlay. The screenshot and visible-label tree are bounded, remain in memory, and can be cleared; they are not saved or uploaded.
+- Picker reads a single user-selected still image without persisting its URI. Overlay captures the screen and visible labels on request. Neither edition uploads images or saves a new copy.
 - The app downloads pinned speech and vision model files only after the user requests it over HTTPS. Inference is offline.
 - Screenshots, accessibility labels, tasks, and inference results stay in memory and are not uploaded or saved. The local inference runtime is loaded for one analysis and released afterward.
 - Model-generated action proposals are displayed only; this preview contains no action executor.
-- The capture overlay is hidden while requesting the screenshot. Captures are rejected if the foreground window/package/bounds change during capture. Clearing a capture invalidates callbacks still in flight.
-- Accessibility is opt-in in Android settings. Android displays the service and its capabilities before it is enabled.
+- In Overlay, the floating button is hidden during capture. Captures are rejected if the foreground window/package/bounds change during capture. Clearing a capture invalidates callbacks still in flight.
+- Accessibility is opt-in in Android settings for Overlay. The service implementation and declaration are not in the Picker APK.
 - No payment, purchase, or money-transfer action should be automated. An action executor must fail closed when safety checks cannot determine the action target.
 - External sends and posts should require an explicit cancellation window before submission.
 - Cleartext HTTP is disabled. Model downloads accept only HTTPS redirects to Hugging Face domains and reject files that do not match the pinned size and SHA-256.
@@ -66,13 +79,13 @@ Model weights are not included in the repository or APK. The speech runtime AAR 
 - NDK `29.0.13113456` and CMake `3.31.6`
 - Android 12 (API 31) or later; the current build targets `arm64-v8a`
 
-Run the unit tests and assemble a debug APK:
+Test both editions and build a debug APK:
 
 ```sh
-./gradlew testDebugUnitTest assembleDebug
+./gradlew testPickerDebugUnitTest testOverlayDebugUnitTest assemblePickerDebug
 ```
 
-The public CI workflow builds a debug APK for development/testing and does not publish releases automatically. Debug-signed APKs are not a production update channel and are not guaranteed to update one another. Release APKs must be signed separately with a persistent, privately stored release key after `./gradlew testDebugUnitTest lintRelease assembleRelease`. Back up the signing key and its password securely: losing either prevents signing compatible updates. A release signed with a different key cannot update an existing installation without uninstalling it first. Do not install the Accessibility service on a device with sensitive accounts until the safety and action-execution paths have been independently tested.
+CI builds both debug APKs for development, checks their merged permissions and does not publish releases automatically. Debug-signed APKs are not a production update channel. Run `./gradlew lintPickerRelease lintOverlayRelease assemblePickerRelease assembleOverlayRelease` and sign the release APKs separately with a persistent, privately stored release key. Back up the signing key and its password securely: losing either prevents signing compatible updates. A release signed with a different key cannot update an existing installation without uninstalling it first. Do not enable the Accessibility service on a device with sensitive accounts until independently tested.
 
 The Android application ID remains `io.github.romanvrable.localskydive` for compatibility with existing installs and saved data despite the project rename.
 

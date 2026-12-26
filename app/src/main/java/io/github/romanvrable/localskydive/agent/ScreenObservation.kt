@@ -17,7 +17,7 @@ data class ScreenElement(
 )
 
 data class ScreenObservation(
-    val packageName: String,
+    val packageName: String?,
     val displayWidth: Int,
     val displayHeight: Int,
     val screenshot: Bitmap,
@@ -58,6 +58,13 @@ object ScreenObservationRepository {
                 _error.value = it.message ?: it.javaClass.simpleName
             },
         )
+        activeCapture = null
+        _captureInProgress.value = false
+    }
+
+    @Synchronized
+    fun cancelCapture(requestId: Long) {
+        if (activeCapture != requestId) return
         activeCapture = null
         _captureInProgress.value = false
     }

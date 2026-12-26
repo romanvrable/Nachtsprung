@@ -35,6 +35,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
@@ -47,7 +48,6 @@ import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.ViewModelProvider
 import io.github.romanvrable.localskydive.assistant.AssistantPreferencesViewModel
-import io.github.romanvrable.localskydive.accessibility.PhoneAccessibilityService
 import io.github.romanvrable.localskydive.agent.ScreenObservation
 import io.github.romanvrable.localskydive.agent.ScreenObservationRepository
 import io.github.romanvrable.localskydive.inference.InferenceCoordinator
@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity() {
     private var assistantSelected by mutableStateOf(false)
     private var assistantStatus by mutableStateOf("")
     private var microphoneGranted by mutableStateOf(false)
-    private var accessibilityEnabled by mutableStateOf(false)
+    private val screenInput = ScreenInput(this)
     private var speechModelReady by mutableStateOf(false)
     private var modelDownloading by mutableStateOf(false)
     private var downloadProgress by mutableFloatStateOf(0f)
@@ -147,6 +147,15 @@ class MainActivity : ComponentActivity() {
             val screenCaptureInProgress by ScreenObservationRepository
                 .captureInProgress.collectAsState()
             val screenCaptureError by ScreenObservationRepository.error.collectAsState()
+            LaunchedEffect(screenObservation) {
+                if (visionAnalysisTarget !== screenObservation) {
+                    visionAnalysisTarget = null
+                    visionAnalysisResult = ""
+                    visionAnalysisError = ""
+                    visionAnalysisStatus = ""
+                    visionTiming = ""
+                }
+            }
             MaterialTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -160,8 +169,8 @@ class MainActivity : ComponentActivity() {
                         )
                         Text(
                             "Speech recognition runs on this device. Audio is captured only " +
-                                "while you start a recording and is not uploaded. Screen captures " +
-                                "are taken only when requested and stay in memory on this device.",
+                                "when you start a recording and is not uploaded. Images are " +
+                                "processed in memory on this device only when you request it.",
                             modifier = Modifier.fillMaxWidth(),
                             style = MaterialTheme.typography.bodyLarge,
                         )
@@ -175,8 +184,7 @@ class MainActivity : ComponentActivity() {
                                 Text(
                                     "Speech model files are downloaded from the pinned FluidVoice " +
                                         "Hugging Face release. Recorded audio and transcripts stay " +
-                                        "on this device. Accessibility screen capture is opt-in and " +
-                                        "only runs when requested. Vision inference is also user-" +
+                                        "on this device. Vision inference is also user-" +
                                         "initiated and runs on-device; model proposals are never " +
                                         "executed as phone actions.",
                                 )
@@ -223,13 +231,7 @@ class MainActivity : ComponentActivity() {
                                 ) {
                                     Text(if (microphoneGranted) "Microphone ready" else "Allow microphone")
                                 }
-                                Text(
-                                    "Accessibility screen capture: " +
-                                        if (accessibilityEnabled) "enabled" else "not enabled",
-                                )
-                                OutlinedButton(onClick = ::openAccessibilitySettings) {
-                                    Text("Open Accessibility settings")
-                                }
+                                screenInput.Permissions()
                             }
                         }
 
@@ -346,10 +348,6 @@ class MainActivity : ComponentActivity() {
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text("5. Phone controls", style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    "Accessibility overlay: " +
-                                        if (accessibilityEnabled) "ready" else "waiting for permission",
-                                )
                                 Text("Automated phone actions are not available yet")
                                 Spacer(Modifier.height(4.dp))
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -380,11 +378,7 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                 }
-                                Text(
-                                    "Tap the floating Nachtsprung button while viewing a screen " +
-                                        "to capture it. Captures and visible labels stay in memory " +
-                                        "on this device and are never uploaded.",
-                                )
+                                Text(getString(R.string.screen_input_help))
                                 OutlinedTextField(
                                     value = visionTask,
                                     onValueChange = { visionTask = it.take(500) },
@@ -404,10 +398,10 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 Button(
-                                    onClick = ::captureScreen,
-                                    enabled = accessibilityEnabled &&
+                                    onClick = screenInput::request,
+                                    enabled = screenInput.enabled &&
                                         !screenCaptureInProgress &&
-                                        !visionAnalysisRunning,
+                                        !visionAnalysisRunning && !isRecording && !isTranscribing,
                                 ) {
                                     Text(
                                         if (screenCaptureInProgress) {
@@ -431,9 +425,11 @@ class MainActivity : ComponentActivity() {
                                         getString(R.string.screen_capture_ready),
                                         style = MaterialTheme.typography.bodyMedium,
                                     )
+                                    val source = observation.packageName?.let {
+                                        getString(R.string.screen_capture_package, it)
+                                    } ?: getString(R.string.screen_capture_selected)
                                     Text(
-                                        "Captured app: ${observation.packageName} · " +
-                                            "${observation.displayWidth} × ${observation.displayHeight}",
+                                        "$source · ${observation.displayWidth} × ${observation.displayHeight}",
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                     Image(
@@ -446,10 +442,12 @@ class MainActivity : ComponentActivity() {
                                             .heightIn(max = 320.dp),
                                         contentScale = ContentScale.Fit,
                                     )
-                                    Text(
-                                        getString(R.string.screen_capture_elements),
-                                        style = MaterialTheme.typography.titleSmall,
-                                    )
+                                    if (observation.elements.isNotEmpty()) {
+                                        Text(
+                                            getString(R.string.screen_capture_elements),
+                                            style = MaterialTheme.typography.titleSmall,
+                                        )
+                                    }
                                     observation.elements
                                         .map { element ->
                                             listOf(
@@ -463,14 +461,7 @@ class MainActivity : ComponentActivity() {
                                             Text(label, style = MaterialTheme.typography.bodySmall)
                                         }
                                     OutlinedButton(
-                                        onClick = {
-                                            ScreenObservationRepository.clear()
-                                            visionAnalysisTarget = null
-                                            visionAnalysisResult = ""
-                                            visionAnalysisError = ""
-                                            visionAnalysisStatus = ""
-                                            visionTiming = ""
-                                        },
+                                        onClick = ScreenObservationRepository::clear,
                                         enabled = !visionAnalysisRunning,
                                     ) {
                                         Text(getString(R.string.screen_capture_clear))
@@ -478,7 +469,7 @@ class MainActivity : ComponentActivity() {
                                     Button(
                                         onClick = { analyzeScreen(observation) },
                                         enabled = visionModelReady &&
-                                            !visionAnalysisRunning &&
+                                            !visionAnalysisRunning && !screenCaptureInProgress &&
                                             !isRecording && !isTranscribing &&
                                             visionTask.isNotBlank(),
                                     ) {
@@ -564,27 +555,6 @@ class MainActivity : ComponentActivity() {
             this,
             Manifest.permission.RECORD_AUDIO,
         ) == PackageManager.PERMISSION_GRANTED
-        accessibilityEnabled = PhoneAccessibilityService.isEnabled(this)
-    }
-
-    private fun captureScreen() {
-        visionAnalysisTarget = null
-        visionAnalysisResult = ""
-        visionAnalysisError = ""
-        visionAnalysisStatus = ""
-        visionTiming = ""
-        val requestId = ScreenObservationRepository.beginCapture() ?: return
-        val requested = PhoneAccessibilityService.captureScreen(
-            { ScreenObservationRepository.completeCapture(requestId, it) },
-        )
-        if (!requested) {
-            ScreenObservationRepository.completeCapture(
-                requestId,
-                Result.failure(
-                    IllegalStateException(getString(R.string.screen_capture_unavailable)),
-                ),
-            )
-        }
     }
 
     private fun analyzeScreen(observation: ScreenObservation) {
@@ -900,10 +870,6 @@ class MainActivity : ComponentActivity() {
         isRecording = false
         isTranscribing = true
         speechStatus = "Transcribing locally…"
-    }
-
-    private fun openAccessibilitySettings() {
-        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
     }
 
     private fun openBatterySettings() {

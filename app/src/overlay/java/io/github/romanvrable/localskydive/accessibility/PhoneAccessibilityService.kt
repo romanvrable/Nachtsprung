@@ -7,8 +7,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
-import android.view.View
 import android.view.Display
+import android.view.View
 import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
@@ -19,6 +19,7 @@ import io.github.romanvrable.localskydive.R
 import io.github.romanvrable.localskydive.agent.ScreenElement
 import io.github.romanvrable.localskydive.agent.ScreenObservation
 import io.github.romanvrable.localskydive.agent.ScreenObservationRepository
+import io.github.romanvrable.localskydive.agent.screenshotSize
 import java.lang.ref.WeakReference
 
 class PhoneAccessibilityService : AccessibilityService() {
@@ -118,20 +119,8 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     private fun copyScreenshot(hardwareBitmap: Bitmap): Bitmap {
-        val scale = minOf(
-            1f,
-            MAX_SCREENSHOT_EDGE.toFloat() / maxOf(hardwareBitmap.width, hardwareBitmap.height),
-        )
-        val sizedBitmap = if (scale < 1f) {
-            Bitmap.createScaledBitmap(
-                hardwareBitmap,
-                (hardwareBitmap.width * scale).toInt().coerceAtLeast(1),
-                (hardwareBitmap.height * scale).toInt().coerceAtLeast(1),
-                true,
-            )
-        } else {
-            hardwareBitmap
-        }
+        val (width, height) = screenshotSize(hardwareBitmap.width, hardwareBitmap.height)
+        val sizedBitmap = Bitmap.createScaledBitmap(hardwareBitmap, width, height, true)
         return try {
             sizedBitmap.copy(Bitmap.Config.ARGB_8888, false)
                 ?: throw IllegalStateException("Could not prepare the screen capture")
@@ -221,7 +210,6 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private const val MAX_SCREENSHOT_EDGE = 1_280
         private const val MAX_SCREEN_ELEMENTS = 300
         private const val MAX_VISITED_NODES = 2_000
         private const val MAX_TREE_DEPTH = 20

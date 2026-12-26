@@ -24,10 +24,21 @@ jobs:
           packages: "platform-tools platforms;android-36 build-tools;36.0.0 ndk;29.0.13113456 cmake;3.31.6"
       - uses: gradle/actions/setup-gradle@v4
       - name: Run unit tests and lint
-        run: ./gradlew testDebugUnitTest lint
-      - name: Build preview APK
-        run: ./gradlew assembleDebug
+        run: ./gradlew testPickerDebugUnitTest testOverlayDebugUnitTest lint
+      - name: Build preview APKs
+        run: ./gradlew assemblePickerDebug assembleOverlayDebug
+      - name: Check packaged screen access
+        run: |
+          set -euo pipefail
+          picker=$(apkanalyzer manifest print app/build/outputs/apk/picker/debug/app-picker-debug.apk)
+          overlay=$(apkanalyzer manifest print app/build/outputs/apk/overlay/debug/app-overlay-debug.apk)
+          if grep -Eq 'BIND_ACCESSIBILITY_SERVICE|READ_MEDIA_IMAGES|READ_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|SYSTEM_ALERT_WINDOW' <<< "$picker"; then
+            echo "Picker APK unexpectedly declares screen or library access" >&2
+            exit 1
+          fi
+          grep -q 'android.permission.BIND_ACCESSIBILITY_SERVICE' <<< "$overlay"
       - uses: actions/upload-artifact@v4
         with:
-          name: nachtsprung-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: nachtsprung-debug-apks
+          path: app/build/outputs/apk/*/debug/*.apk
+          if-no-files-found: error
