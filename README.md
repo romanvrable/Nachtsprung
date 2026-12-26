@@ -1,45 +1,62 @@
 # LocalSkydive
 
-An Android on-device voice and screen assistant prototype inspired by the shared demo. The goal is to keep screen understanding, speech recognition, and action selection on the phone.
+**An experimental, privacy-first Android assistant designed to run on-device.**
 
-## Current status
+LocalSkydive is a prototype exploring local speech recognition and, in a future release, on-device screen understanding. Its goal is to keep perception and decision-making on the phone rather than relying on a cloud assistant.
 
-The app now supports explicit, resumable downloads of Fluid Speech Pro ONNX and tap-to-record, on-device transcription (up to 20 seconds per utterance). It also includes the staged privacy/permission setup, an Accessibility status overlay, and an initial payment-action safety policy with unit tests.
+> **Preview status:** Speech recording and transcription are available. Screen understanding and automated actions are not implemented. This project is not ready for production use.
 
-The app still does **not** include Sico-GUI inference, screen understanding, automated phone actions, continuous listening, or a compiled Hexagon/OpenCL runtime. The Accessibility overlay is only a readiness indicator; it does not inspect or control other apps.
+## What works today
 
-## Planned local model stack
+- Download Fluid Speech Pro ONNX files on demand, with resumable transfers and per-file size and SHA-256 verification.
+- Record an utterance by tapping to start and stop, then transcribe it on-device (up to 20 seconds).
+- Complete a staged setup flow for privacy and permissions.
+- Show an Accessibility status overlay. The service is opt-in and does not inspect or control other apps.
+- Apply and unit-test an initial safety policy for payment-related actions.
 
-- Vision and GUI actions: `microsoft/Sico-GUI-4B`, with a compatible GGUF conversion and projector selected after validating the exact model/runtime pairing on the target device.
-- Speech recognition: Fluid Speech Pro ONNX, using the `sherpa-onnx` Android runtime. The model is downloaded only after the user taps Download, from a pinned Hugging Face revision, with per-file size and SHA-256 verification. Its CC BY 4.0 license and attribution notice are downloaded alongside it.
-- Android inference: `llama.cpp` multimodal support with Snapdragon Hexagon, Adreno OpenCL, and CPU fallback, gated on a successful Galaxy Z Fold 8 compatibility test.
+## Current limitations
 
-Model weights are not included in the repository or APK. The speech runtime AAR is fetched at build time from the pinned sherpa-onnx 2.0.4 GitHub release and checksum-verified.
+The preview does not include Sico-GUI inference, screen understanding, automated phone actions, continuous listening, or a compiled Hexagon/OpenCL runtime. The payment-action policy is an initial safeguard, not an enabled payment feature. The Accessibility overlay is only a readiness indicator.
 
-## Safety and privacy
+## Planned on-device stack
 
-- Audio capture is explicit and foreground-only: the user starts and stops each recording, with a 20-second limit. Audio remains in memory and is passed directly to the local recognizer; it is not saved or uploaded.
-- The only app network operation is the user-triggered download of pinned speech-model files over HTTPS. Inference is offline.
-- Accessibility is opt-in in Android settings. Android displays the service and its capabilities before it is enabled.
-- No payment, purchase, or money-transfer action should be automated. An action executor must fail closed when safety checks cannot determine the action target.
-- External sends and posts should require an explicit cancellation window before submission.
-- Cleartext HTTP is disabled. The model downloader accepts only HTTPS redirects to Hugging Face domains and rejects files that do not match the pinned size and SHA-256.
+- **Speech recognition:** Fluid Speech Pro ONNX, using the `sherpa-onnx` Android runtime. The user explicitly starts the model download; files are fetched from a pinned Hugging Face revision. The model's CC BY 4.0 license and attribution notice are downloaded with it.
+- **Vision and GUI actions:** `microsoft/Sico-GUI-4B`, with a compatible GGUF conversion and projector to be selected after validating the exact model/runtime pairing on the target device.
+- **Android inference:** `llama.cpp` multimodal support with Snapdragon Hexagon, Adreno OpenCL, and CPU fallback, pending a successful compatibility test on a Galaxy Z Fold 8.
 
-## Build
+Model weights are not included in the repository or APK. The `sherpa-onnx` 2.0.4 runtime AAR is fetched from its pinned GitHub release and checksum-verified during the build.
 
-Use JDK 17 and Android SDK Platform 36:
+## Privacy and safety
+
+- Microphone use is explicit and foreground-only. The user controls each recording, which is limited to 20 seconds. Audio stays in memory and is passed directly to the local recognizer; it is not saved or uploaded.
+- The only runtime network operation is the user-triggered download of pinned speech-model files over HTTPS. Inference is offline.
+- Accessibility access is optional and must be enabled in Android settings, where Android displays the service and its capabilities.
+- Payment, purchase, and money-transfer actions must never be automated. An action executor must fail closed if it cannot determine the target safely.
+- External sends and posts should include an explicit cancellation window before submission.
+- Cleartext HTTP is disabled. The model downloader restricts HTTPS redirects to Hugging Face domains and verifies downloaded files against pinned sizes and SHA-256 hashes.
+
+## Build and test
+
+### Requirements
+
+- JDK 17
+- Android SDK Platform 36 and Build Tools 36.0.0
+- Android 12 (API 31) or later; the current build targets `arm64-v8a`
+
+Run the unit tests and assemble a debug APK:
 
 ```sh
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
-The public CI workflow builds a debug APK for development/testing. It is not a production update channel: the app has no release signing key configured, so generated APKs are not guaranteed to update one another. Do not install the Accessibility service on a device with sensitive accounts until the safety and action-execution paths have been independently tested.
+GitHub Actions runs the unit tests and builds a debug APK for development and testing. Tagged `v*` builds may publish a preview release. These APKs use Android's debug signing key and are not a production update channel; they are not guaranteed to update one another. Do not enable the Accessibility service on a device with sensitive accounts until the safety and action-execution paths have been independently tested.
 
-## Model and upstream notices
+## Licenses and third-party notices
 
-The app source is licensed under MIT (see `LICENSE`). The sherpa-onnx runtime is distributed under its upstream license. Third-party model weights are separate from these source licenses:
+The application source is licensed under the MIT License (see [`LICENSE`](LICENSE)). Third-party runtimes and model weights have separate terms:
 
-- Sico-GUI-4B is MIT-licensed and is fine-tuned from Qwen3.5-4B; check the base model's terms before redistribution.
-- Fluid Speech Pro is CC BY 4.0 and requires attribution. Its model license and notice must accompany any distributed model files.
+- The `sherpa-onnx` runtime is distributed under its upstream license.
+- Sico-GUI-4B is MIT-licensed and fine-tuned from Qwen3.5-4B; review the base model's terms before redistribution.
+- Fluid Speech Pro is licensed under CC BY 4.0 and requires attribution. Its license and attribution notice must accompany any distributed model files.
 
-The app does not bundle these weights.
+The application does not bundle third-party model weights.
