@@ -2,6 +2,7 @@ package io.github.romanvrable.localskydive.vision
 
 import io.github.romanvrable.localskydive.inference.InferenceCoordinator
 import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 
 internal class VisionSessionCoordinator {
     suspend fun run(
