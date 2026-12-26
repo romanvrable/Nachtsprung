@@ -109,7 +109,7 @@ android {
     flavorDimensions += "screenInput"
     productFlavors {
         create("picker") { dimension = "screenInput" }
-        create("overlay") { dimension = "screenInput" }
+        create("control") { dimension = "screenInput" }
     }
 
     buildTypes {
@@ -167,4 +167,6 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
+    // Local unit tests only get stubbed org.json from android.jar.
+    testImplementation("org.json:json:20250517")
 }

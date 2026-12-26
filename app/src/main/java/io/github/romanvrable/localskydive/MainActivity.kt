@@ -48,6 +48,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.ViewModelProvider
 import io.github.romanvrable.localskydive.assistant.AssistantPreferencesViewModel
+import io.github.romanvrable.localskydive.agent.AgentRunStore
 import io.github.romanvrable.localskydive.agent.ScreenObservation
 import io.github.romanvrable.localskydive.agent.ScreenObservationRepository
 import io.github.romanvrable.localskydive.inference.InferenceCoordinator
@@ -59,6 +60,7 @@ import io.github.romanvrable.localskydive.vision.SicoVisionModelStore
 import io.github.romanvrable.localskydive.vision.SicoVisionEngine
 import io.github.romanvrable.localskydive.vision.ScreenAnalysisMode
 import io.github.romanvrable.localskydive.ui.AdaptiveCards
+import io.github.romanvrable.localskydive.ui.PhoneControlContent
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -184,9 +186,9 @@ class MainActivity : ComponentActivity() {
                                 Text(
                                     "Speech model files are downloaded from the pinned FluidVoice " +
                                         "Hugging Face release. Recorded audio and transcripts stay " +
-                                        "on this device. Vision inference is also user-" +
-                                        "initiated and runs on-device; model proposals are never " +
-                                        "executed as phone actions.",
+                                        "on this device. Vision inference runs on-device. Phone " +
+                                        "control acts only while a task you started is running; " +
+                                        "screen understanding never acts.",
                                 )
                             }
                         }
@@ -300,8 +302,7 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                                 Text(
-                                    "The experimental CPU inference runs on-device and may be slow. " +
-                                        "Its proposals are for review only and are never executed.",
+                                    "The experimental CPU inference runs on-device and may be slow.",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
@@ -347,8 +348,16 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text("5. Phone controls", style = MaterialTheme.typography.titleMedium)
-                                Text("Automated phone actions are not available yet")
+                                PhoneControlContent(
+                                    available = PhoneControl.available,
+                                    serviceEnabled = screenInput.enabled,
+                                    modelReady = visionModelReady,
+                                    task = preferences.agentTask,
+                                    onTaskChange = { preferences.agentTask = it },
+                                    transcript = transcript,
+                                    onStart = ::startPhoneTask,
+                                    onStop = PhoneControl::stop,
+                                )
                                 Spacer(Modifier.height(4.dp))
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedButton(onClick = ::openBatterySettings) {
@@ -389,7 +398,7 @@ class MainActivity : ComponentActivity() {
                                 Text(
                                     "Ask answers a question; Guide explains a manual next step; " +
                                         "Review shows an action proposal. All processing is local " +
-                                        "and this preview never executes model-proposed actions.",
+                                        "and screen understanding never executes anything.",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                                 if (visionAnalysisRunning) {
@@ -534,6 +543,16 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         if (intent.action == Intent.ACTION_ASSIST) {
             assistantStatus = getString(R.string.assistant_invoked)
+        }
+    }
+
+    private fun startPhoneTask() {
+        stopAnalysis()
+        if (PhoneControl.start(preferences.agentTask.trim())) {
+            // Show the app behind Nachtsprung; the service drives it from there.
+            moveTaskToBack(true)
+        } else {
+            AgentRunStore.finish(getString(R.string.control_not_connected))
         }
     }
 

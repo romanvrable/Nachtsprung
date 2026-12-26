@@ -1,0 +1,77 @@
+package io.github.romanvrable.localskydive.agent
+
+import kotlin.math.roundToInt
+import org.json.JSONException
+import org.json.JSONObject
+
+internal data class SicoReply(val summary: String, val action: AgentAction)
+
+/**
+ * The request and reply format of the official Sico-GUI harness
+ * (microsoft/Sico, evolution/model-evolver/sico-gui). The model is trained against it.
+ */
+internal object SicoProtocol {
+    /** The upstream system prompt rendered with scale_factor=1000, shipped unchanged. */
+    const val SYSTEM_PROMPT_ASSET = "sico_gui_system_prompt.txt"
+
+    private val summaryPattern = Regex("<summary>(.*?)</summary>", RegexOption.DOT_MATCHES_ALL)
+    private val toolCallPattern = Regex("<tool_call>(.*?)</tool_call>", RegexOption.DOT_MATCHES_ALL)
+
+    fun userPrompt(task: String, history: List<String>): String {
+        val numbered = history.mapIndexed { index, summary -> "${index + 1}. $summary" }
+        return "Task:\n$task\n\nHistory:\n${numbered.joinToString("\n")}".trim()
+    }
+
+    /** Reads the step summary and action, or throws [IllegalArgumentException]. */
+    fun parseReply(reply: String): SicoReply {
+        val text = reply.substringAfterLast("</think>")
+        val summary = summaryPattern.find(text)?.groupValues?.get(1)?.trim().orEmpty()
+        val call = requireNotNull(toolCallPattern.find(text)?.groupValues?.get(1)) {
+            "Sico did not return an action"
+        }
+        return try {
+            SicoReply(summary, action(JSONObject(call.trim())))
+        } catch (error: JSONException) {
+            throw IllegalArgumentException("Sico returned a malformed action", error)
+        }
+    }
+
+    private fun action(json: JSONObject): AgentAction {
+        // Tolerate the {"name": ..., "arguments": {...}} wrapper the prompt asks it not to use.
+        json.optJSONObject("arguments")?.let { return action(it) }
+        return when (val type = json.getString("action_type")) {
+            "click" -> AgentAction.Click(point(json, "coordinate"))
+            "double_tap" -> AgentAction.DoubleTap(point(json, "coordinate"))
+            "long_press" -> AgentAction.LongPress(point(json, "coordinate"))
+            "drag" -> AgentAction.Drag(point(json, "start_coordinate"), point(json, "end_coordinate"))
+            "input_text" -> AgentAction.InputText(
+                json.getString("text").also { require(it.length in 1..5_000) { "Invalid text" } },
+            )
+            "scroll" -> AgentAction.Scroll(
+                ScrollDirection.entries.firstOrNull {
+                    it.name.equals(json.getString("direction"), ignoreCase = true)
+                } ?: throw IllegalArgumentException("Unknown scroll direction"),
+            )
+            "navigate_back" -> AgentAction.NavigateBack
+            "navigate_home" -> AgentAction.NavigateHome
+            "keyboard_enter" -> AgentAction.KeyboardEnter
+            "wait" -> AgentAction.Wait
+            "answer" -> AgentAction.Answer(json.getString("text"))
+            "status" -> when (json.getString("goal_status")) {
+                "complete" -> AgentAction.Status(complete = true)
+                "infeasible" -> AgentAction.Status(complete = false)
+                else -> throw IllegalArgumentException("Unknown goal status")
+            }
+            else -> throw IllegalArgumentException("Unknown action: ${type.take(40)}")
+        }
+    }
+
+    private fun point(json: JSONObject, key: String): ScreenPoint {
+        val values = json.getJSONArray(key)
+        require(values.length() == 2) { "A coordinate needs x and y" }
+        val x = values.getDouble(0)
+        val y = values.getDouble(1)
+        require(x in 0.0..1000.0 && y in 0.0..1000.0) { "Coordinate outside the screen" }
+        return ScreenPoint(x.roundToInt(), y.roundToInt())
+    }
+}

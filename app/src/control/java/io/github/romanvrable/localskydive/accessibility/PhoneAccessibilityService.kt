@@ -3,10 +3,15 @@ package io.github.romanvrable.localskydive.accessibility
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityService.TakeScreenshotCallback
 import android.accessibilityservice.AccessibilityService.ScreenshotResult
+import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.SystemClock
 import android.view.Display
 import android.view.View
 import android.provider.Settings
@@ -15,33 +20,191 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import io.github.romanvrable.localskydive.R
+import io.github.romanvrable.localskydive.agent.AgentOutcome
+import io.github.romanvrable.localskydive.agent.AgentRunStore
+import io.github.romanvrable.localskydive.agent.AgentRunner
+import io.github.romanvrable.localskydive.agent.OpenAppRequest
 import io.github.romanvrable.localskydive.agent.ScreenElement
 import io.github.romanvrable.localskydive.agent.ScreenObservation
 import io.github.romanvrable.localskydive.agent.ScreenObservationRepository
+import io.github.romanvrable.localskydive.agent.SicoProtocol
 import io.github.romanvrable.localskydive.agent.screenshotSize
+import io.github.romanvrable.localskydive.vision.SicoRequest
+import io.github.romanvrable.localskydive.vision.SicoVisionEngine
+import io.github.romanvrable.localskydive.vision.SicoVisionModel
+import io.github.romanvrable.localskydive.vision.SicoVisionModelStore
 import java.lang.ref.WeakReference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class PhoneAccessibilityService : AccessibilityService() {
     private var statusPill: TextView? = null
+    private var overlay: AgentOverlay? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var run: Job? = null
+    private var requestId = 0L
+
+    /** Uptime of the last screen change reported by another app. */
+    @Volatile
+    var lastScreenEvent = 0L
+        private set
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) = stopRun()
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         connectedService = WeakReference(this)
+        overlay = AgentOverlay(this, ::stopRun)
+        ContextCompat.registerReceiver(
+            this,
+            screenOff,
+            IntentFilter(Intent.ACTION_SCREEN_OFF),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         showStatusPill()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.packageName?.toString() != packageName) {
+            lastScreenEvent = SystemClock.uptimeMillis()
+        }
+    }
 
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        if (overlay != null) unregisterReceiver(screenOff)
+        stopRun()
+        overlay?.remove()
+        overlay = null
+        scope.cancel()
         statusPill?.let { view ->
             (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(view)
         }
         statusPill = null
         if (connectedService?.get() === this) connectedService = null
         super.onDestroy()
+    }
+
+    private fun startRun(task: String): Boolean {
+        val overlay = overlay ?: return false
+        if (run?.isActive == true) return false
+        val id = SicoVisionEngine.nextRequestId()
+        requestId = id
+        statusPill?.visibility = View.GONE
+        AgentRunStore.start("Loading Sico…")
+        overlay.showRunning("Loading Sico…")
+        run = scope.launch {
+            var outcome: AgentOutcome = AgentOutcome.Stopped("You stopped the task")
+            try {
+                delay(1_000) // Let the app behind Nachtsprung come back to the front.
+                outcome = runAgent(id, task, overlay)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (isActive) outcome = AgentOutcome.Stopped(error.message ?: error.javaClass.simpleName)
+            } catch (error: LinkageError) {
+                outcome = AgentOutcome.Stopped("The ARM64 inference runtime could not be loaded")
+            } finally {
+                finishRun(outcome)
+            }
+        }
+        return true
+    }
+
+    private suspend fun runAgent(id: Long, task: String, overlay: AgentOverlay): AgentOutcome {
+        val models = SicoVisionModelStore(applicationContext)
+        check(models.isInstalled()) { "Download the vision model first" }
+        val systemPrompt = assets.open(SicoProtocol.SYSTEM_PROMPT_ASSET).bufferedReader().use {
+            it.readText()
+        }
+        return SicoVisionEngine.withModel(
+            id,
+            models.modelPath(SicoVisionModel.modelFileName),
+            models.modelPath(SicoVisionModel.projectorFileName),
+            applicationInfo.nativeLibraryDir,
+        ) { session ->
+            val device = AccessibilityAgentDevice(this, overlay)
+            // Starting a named app directly saves several slow model steps.
+            val opened = withContext(Dispatchers.Main) { openRequestedApp(task) }
+            if (opened != null) {
+                AgentRunStore.step("Opened $opened")
+                device.settle()
+            }
+            AgentRunner(
+                device = device,
+                model = { prompt, screenshot ->
+                    val request = SicoRequest(
+                        systemPrompt,
+                        textBeforeImage = prompt,
+                        thinking = true,
+                        maxTokens = MAX_REPLY_TOKENS,
+                    )
+                    session.generate(screenshot, request)
+                },
+            ).run(
+                task,
+                onStatus = { status ->
+                    withContext(Dispatchers.Main) {
+                        overlay.showRunning(status)
+                        AgentRunStore.status(status)
+                    }
+                },
+                onStep = AgentRunStore::step,
+                earlierSteps = listOfNotNull(opened?.let { "Opened $it." }),
+            )
+        }
+    }
+
+    private fun openRequestedApp(task: String): String? {
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = packageManager.queryIntentActivities(launcher, 0).associateBy {
+            it.loadLabel(packageManager).toString()
+        }
+        val name = OpenAppRequest.match(task, apps.keys) ?: return null
+        val activity = apps.getValue(name).activityInfo
+        return try {
+            startActivity(
+                Intent(launcher)
+                    .setClassName(activity.packageName, activity.name)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
+            )
+            name
+        } catch (error: ActivityNotFoundException) {
+            null
+        } catch (error: SecurityException) {
+            null
+        }
+    }
+
+    private fun finishRun(outcome: AgentOutcome) {
+        val result = when (outcome) {
+            is AgentOutcome.Answer -> outcome.message
+            is AgentOutcome.Completed -> "Done. ${outcome.message}"
+            is AgentOutcome.Infeasible -> "Could not do it. ${outcome.message}"
+            is AgentOutcome.Stopped -> "Stopped: ${outcome.message}"
+        }
+        AgentRunStore.finish(result)
+        overlay?.showResult(result)
+        statusPill?.visibility = View.VISIBLE
+    }
+
+    private fun stopRun() {
+        val job = run?.takeIf { it.isActive } ?: return
+        overlay?.showRunning("Stopping…")
+        SicoVisionEngine.cancel(requestId)
+        job.cancel()
     }
 
     private fun captureCurrentScreen(callback: (Result<ScreenObservation>) -> Unit) {
@@ -215,6 +378,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         private const val MAX_TREE_DEPTH = 20
         private const val MAX_ELEMENT_TEXT = 160
         private const val MAX_TOTAL_TEXT = 8_000
+        private const val MAX_REPLY_TOKENS = 1_536
         @Volatile
         private var connectedService: WeakReference<PhoneAccessibilityService>? = null
 
@@ -222,6 +386,13 @@ class PhoneAccessibilityService : AccessibilityService() {
             val service = connectedService?.get() ?: return false
             service.captureCurrentScreen(callback)
             return true
+        }
+
+        /** Returns false when the service is not connected or a task is already running. */
+        fun startTask(task: String): Boolean = connectedService?.get()?.startRun(task) == true
+
+        fun stopTask() {
+            connectedService?.get()?.stopRun()
         }
 
         fun isEnabled(context: Context): Boolean {

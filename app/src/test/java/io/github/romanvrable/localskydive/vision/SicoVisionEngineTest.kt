@@ -1,23 +1,31 @@
 package io.github.romanvrable.localskydive.vision
 
+import io.github.romanvrable.localskydive.agent.AgentAction
+import io.github.romanvrable.localskydive.agent.SicoProtocol
 import java.io.File
 import java.util.Base64
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeNotNull
 import org.junit.Test
 
 class SicoVisionEngineTest {
+    // A 128x128 PNG with a blue rectangle on white at x 16..111, y 40..87. No text.
+    private val screenshot = Base64.getDecoder().decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAIAAAACAAQMAAAD58POIAAAABlBMVEX///8AUMh6xsSoAAAA" +
+            "IElEQVR42mNgGAWjYEiA/0hgVGBUYFQAv8AoGAWDHgAAB2k930adrlQAAAAASUVORK5CYII=",
+    )
+
+    private val models: File
+        get() {
+            val directory = System.getenv("SICO_MODEL_DIR")
+            assumeNotNull(directory)
+            return File(requireNotNull(directory))
+        }
+
     @Test
     fun pickerQuestionAndScreenshotReachTheRealModelTogether() = runBlocking {
-        val directory = System.getenv("SICO_MODEL_DIR")
-        assumeNotNull(directory)
-        val models = File(requireNotNull(directory))
-        // A 128x128 PNG with a blue rectangle on white. No text or screen labels.
-        val screenshot = Base64.getDecoder().decode(
-            "iVBORw0KGgoAAAANSUhEUgAAAIAAAACAAQMAAAD58POIAAAABlBMVEX///8AUMh6xsSoAAAA" +
-                "IElEQVR42mNgGAWjYEiA/0hgVGBUYFQAv8AoGAWDHgAAB2k930adrlQAAAAASUVORK5CYII=",
-        )
         val response = SicoVisionEngine.analyze(
             requestId = SicoVisionEngine.nextRequestId(),
             modelPath = models.resolve(SicoVisionModel.modelFileName).absolutePath,
@@ -29,5 +37,35 @@ class SicoVisionEngineTest {
             onModelLoaded = {},
         )
         assertTrue(response, response.contains("blue", ignoreCase = true))
+    }
+
+    @Test
+    fun agentStepsUseTheHarnessPromptAndReuseTheSystemTurn() = runBlocking {
+        val request = SicoRequest(
+            systemPrompt = File("src/main/assets/${SicoProtocol.SYSTEM_PROMPT_ASSET}").readText(),
+            textBeforeImage = SicoProtocol.userPrompt("Tap the blue rectangle", emptyList()),
+            thinking = true,
+            maxTokens = 1536,
+        )
+        val replies = SicoVisionEngine.withModel(
+            SicoVisionEngine.nextRequestId(),
+            models.resolve(SicoVisionModel.modelFileName).absolutePath,
+            models.resolve(SicoVisionModel.projectorFileName).absolutePath,
+            File("build/sico-host/bin").absolutePath,
+        ) { session ->
+            List(2) {
+                val started = System.nanoTime()
+                session.generate(screenshot, request).also { reply ->
+                    println("Step ${it + 1}: ${(System.nanoTime() - started) / 1_000_000} ms\n$reply")
+                }
+            }
+        }
+        // The second request restores the saved system turn and must behave like a fresh one.
+        assertEquals(replies[0], replies[1])
+        val action = SicoProtocol.parseReply(replies[0]).action
+        assertTrue(
+            replies[0],
+            action is AgentAction.Click && action.point.x in 125..875 && action.point.y in 312..688,
+        )
     }
 }

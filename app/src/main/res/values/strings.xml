@@ -18,4 +18,16 @@
     <string name="screen_capture_clear">Clear capture</string>
     <string name="screen_capture_elements">Visible labels for local understanding</string>
     <string name="screen_capture_preview">On-device screen capture preview</string>
+    <string name="control_title">5. Phone control</string>
+    <string name="control_picker_edition">This is the Picker edition: it only reads screenshots you choose. Install the Control edition to let Nachtsprung operate the phone.</string>
+    <string name="control_help">Describe a task. Nachtsprung looks at the screen, decides one step at a time on this phone, and taps, types and scrolls for you. Stop stays on screen. It asks before risky steps and never makes payments or types into password fields. Each step takes a while.</string>
+    <string name="control_needs_accessibility">Turn on Nachtsprung phone control in Accessibility settings (card 2).</string>
+    <string name="control_needs_model">Download the vision model first (card 3).</string>
+    <string name="control_task_label">Task, e.g. “Turn on the flashlight”</string>
+    <string name="control_use_transcript">Use transcript as task</string>
+    <string name="control_start">Start task</string>
+    <string name="control_not_connected">Phone control is not connected. Turn it off and on again in Accessibility settings.</string>
+    <string name="agent_allow">Allow</string>
+    <string name="agent_stop">Stop</string>
+    <string name="agent_close">Close</string>
 </resources>

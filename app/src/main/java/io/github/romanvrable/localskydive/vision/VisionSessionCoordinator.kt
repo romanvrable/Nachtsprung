@@ -5,13 +5,13 @@ import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.coroutineContext
 
 internal class VisionSessionCoordinator {
-    suspend fun run(
+    suspend fun <T> run(
         begin: () -> Unit,
         load: () -> Unit,
-        infer: () -> String,
+        infer: suspend () -> T,
         release: () -> Unit,
         onModelLoaded: suspend () -> Unit,
-    ): String = InferenceCoordinator.run {
+    ): T = InferenceCoordinator.run {
         coroutineContext.ensureActive()
         begin()
         try {
